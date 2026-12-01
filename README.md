@@ -10,9 +10,19 @@ The app is an index of program categories. For each one you can pick a rule and 
 | --- | --- | --- |
 | Elementary cellular automata | 256 rules (k=2, r=1) | Explore any rule from a single cell, a random row or a custom pattern; see the rule icon and its mirror/complement equivalents; gallery of all 256 rules, filterable to the 88 symmetry classes |
 | Three-colour totalistic automata | 2,187 codes (k=3, r=1) | Same explorer and a lazily rendered gallery of every code |
-| Spatial hypergraphs | Any Wolfram-model rule | Type a rewriting rule such as `{{x,y},{x,z}} -> {{x,z},{x,w},{y,w},{z,w}}`, run it from self-loops or your own state, watch the hypergraph grow with a live force-directed layout; curated presets plus a gallery of reproducible random rules for a chosen signature (e.g. `2₂ → 3₂`) |
+| Spatial hypergraphs | Any Wolfram-model rule | Type a rewriting rule such as `{{x,y},{x,z}} -> {{x,z},{x,w},{y,w},{z,w}}`, run it from self-loops or your own state, and watch the hypergraph grow with a live force-directed layout in 2D or 3D, plus a running estimate of its dimension. Curated presets and a gallery of reproducible random rules for a chosen signature (e.g. `2₂ → 3₂`) |
 
 Turing machines, mobile automata, substitution systems, tag systems, multiway systems and register machines are listed as planned.
+
+### GPU acceleration (WebGPU)
+
+- **Cellular automata** evolve in a WebGPU compute shader. Each workgroup owns one rule and steps through time with a barrier between rows, so a whole rule gallery (all 256 or all 2,187 rules) is a single dispatch.
+- **Hypergraph layout and drawing** run on the GPU: all-pairs repulsion through workgroup tiles plus springs along a CSR neighbour list, rendered straight from the position buffer as instanced lines, arrows, filled hyperedges and points. This is what makes the 3D view possible.
+- Without WebGPU everything falls back to the CPU (the 3D hypergraph view needs WebGPU). The **GPU** page (bottom of the sidebar) shows which backend is active, lets you switch WebGPU off, and runs a GPU-vs-CPU check that compares every cell of every rule.
+
+### Is a hypergraph 2D or 3D?
+
+Neither, intrinsically: it is just relations between points, and any picture is a layout. Its *effective* dimension shows in how many vertices lie within graph distance r of a point. If that grows like r^d, the structure behaves d-dimensionally. The explorer estimates d live from the slope of log V(r) against log r, averaged over 40 sampled centres, before finite-size saturation.
 
 ### Bookmarks and replay
 
@@ -31,21 +41,35 @@ Bookmarks are stored in your browser's `localStorage`; use Export to back them u
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm test         # engine unit tests (vitest)
-npm run build    # static site in dist/
+npm run dev        # browser: http://localhost:5173 (use a WebGPU browser: Chrome, Edge, recent Safari/Firefox)
+npm test           # engine unit tests (vitest)
+npm run build      # static site in dist/
 ```
 
-The build is a plain static site (relative paths), so `dist/` can be served from any static host, including GitHub Pages (which needs a public repository or a paid plan).
+### Desktop app (Windows)
+
+The app is wrapped with [Tauri 2](https://tauri.app/), which uses the system WebView2 on Windows (WebGPU included).
+
+- **Download:** every push to `main` (and every pull request that touches `src-tauri/`) builds the installers in the *Desktop app* workflow. Open the run under the repository's Actions tab and download the `emergent-complexity-windows` artifact (an `.exe` installer and an `.msi`).
+- **Build locally:** install [Rust](https://rustup.rs/) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/), then:
+
+```bash
+npm run app:dev     # desktop window with hot reload
+npm run app:build   # installers in src-tauri/target/release/bundle/
+```
+
+The web build is still a plain static site (relative paths), so `dist/` can also be served from any static host.
 
 ## How it works
 
 - `src/categories/ca1d/engine.ts`: general 1D cellular automata with `k` colours and range `r`, both general and totalistic numbering. The default *infinite* boundary tracks the colour of the surrounding background separately (it can flip each step for rules where `000 → 1`) and sizes the row so the picture is exact.
 - `src/categories/hypergraph/model.ts`: rule parser, matcher and evolution. Each generation scans edges oldest-first and applies every non-overlapping match; variables that only appear on the right-hand side become new vertices. Unused edges keep their order and new edges are appended.
-- `src/categories/hypergraph/layout.ts`: incremental Fruchterman–Reingold layout with a Barnes–Hut quadtree. Vertex positions persist across generations so replays look continuous.
+- `src/categories/hypergraph/layout.ts`: CPU fallback layout, an incremental Fruchterman–Reingold layout with a Barnes–Hut quadtree. Vertex positions persist across generations so replays look continuous.
+- `src/gpu/device.ts`: shared WebGPU device with the on/off preference; `src/categories/ca1d/gpu.ts` holds the CA compute shader and `src/categories/hypergraph/gpuGraph.ts` the layout and render shaders.
+- `src/categories/hypergraph/dimension.ts`: ball-growth dimension estimate.
 - `src/categories/registry.ts`: the category index. Adding a category means writing a `mount(root, route)` function and registering it there.
 
-The code is vanilla TypeScript with Vite, with no UI framework.
+The code is vanilla TypeScript with Vite and WGSL shaders, with no UI framework.
 
 ## Notes
 

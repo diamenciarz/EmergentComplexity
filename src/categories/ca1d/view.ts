@@ -3,7 +3,8 @@ import { field, h, numberInput, select, toast, whenVisible } from '../../ui/dom'
 import { Player } from '../../ui/player';
 import { href, replaceQuery } from '../../router';
 import { randomSeed } from '../../lib/rng';
-import { Boundary, buildInit, CASpec, ecaEquivalents, evolve, Evolution, InitKind, ruleCount, ruleTable, tableSize } from './engine';
+import { Boundary, buildInit, CASpec, ecaEquivalents, Evolution, InitKind, ruleCount, ruleTable, tableSize } from './engine';
+import { evolveBatch } from './gpu';
 
 export interface CAConfig {
   id: string;
@@ -116,11 +117,18 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
   const iconBox = h('div', { class: 'icon-box' });
   const equivBox = h('div', { class: 'equiv' });
   const title = h('h2', {});
+  const perf = h('div', { class: 'perf' });
   const codeInput = numberInput(p.code, 0, max, (v) => { p.code = v; run(); });
 
-  const run = (animate = false) => {
+  let runId = 0;
+  const run = async (animate = false) => {
+    const id = ++runId;
     const init = buildInit({ kind: p.init, pattern: p.pattern, density: p.density, seed: p.seed, width: p.width }, cfg.k, cfg.r, p.steps, p.boundary);
-    ev = evolve(specOf(cfg, p.code), init, p.steps, p.boundary);
+    const res = await evolveBatch({ k: cfg.k, r: cfg.r, totalistic: cfg.totalistic }, [p.code], init, p.steps, p.boundary);
+    if (id !== runId) return; // a newer run superseded this one
+    ev = res.evolutions[0];
+    perf.textContent = `${ev.width} × ${ev.steps + 1} cells · ${res.backend === 'gpu' ? 'WebGPU' : 'CPU'} ${res.ms.toFixed(1)} ms`;
+    perf.className = `perf ${res.backend}`;
     codeInput.value = String(p.code);
     title.textContent = `${cfg.totalistic ? 'Code' : 'Rule'} ${p.code}`;
     iconBox.replaceChildren(ruleIcon(cfg, p.code));
@@ -206,7 +214,7 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
 
   const stage = h('section', { class: 'stage' },
     h('div', { class: 'stage-head' },
-      h('div', {}, title, iconBox, equivBox),
+      h('div', {}, title, iconBox, equivBox, perf),
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', onclick: save }, '★ Bookmark'),
         h('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(location.href); toast('Link copied'); } }, 'Copy link'),
@@ -223,9 +231,9 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
     else if (e.key === ' ') { e.preventDefault(); player.toggle(); }
   };
   window.addEventListener('keydown', onKey);
-  run(q.get('play') === '1');
+  void run(q.get('play') === '1');
 
-  return () => { player.destroy(); ro.disconnect(); window.removeEventListener('keydown', onKey); };
+  return () => { runId++; player.destroy(); ro.disconnect(); window.removeEventListener('keydown', onKey); };
 }
 
 // ------------------------------------------------------------------- gallery
@@ -249,23 +257,28 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
     return all;
   };
 
-  const render = () => {
+  let renderId = 0;
+  const render = async () => {
+    const id = ++renderId;
     cleanups.forEach((c) => c());
     cleanups = [];
     const qs = new URLSearchParams({ init: state.init, filter: state.filter, t: String(state.steps) });
     replaceQuery(`${cfg.id}/gallery`, qs);
     const list = codes();
-    count.textContent = `${list.length} rules`;
-    grid.replaceChildren(...list.map((code) => {
+    const steps = state.steps;
+    const boundary: Boundary = state.init === 'random' ? 'wrap' : 'infinite';
+    const init = buildInit({ kind: state.init, pattern: '1', density: 0.5, seed: 1, width: state.init === 'random' ? 2 * steps + 1 : 0 }, cfg.k, cfg.r, steps, boundary);
+    count.textContent = `${list.length} rules · computing…`;
+    // The whole rule space evolves in one batch (a single GPU dispatch when WebGPU is available).
+    const res = await evolveBatch({ k: cfg.k, r: cfg.r, totalistic: cfg.totalistic }, list, init, steps, boundary);
+    if (id !== renderId) return;
+    count.textContent = `${list.length} rules · ${res.backend === 'gpu' ? 'WebGPU' : 'CPU'} ${res.ms.toFixed(0)} ms`;
+    grid.replaceChildren(...list.map((code, i) => {
       const c = h('canvas', { class: 'thumb' });
       const openQ = new URLSearchParams({ code: String(code), init: state.init });
       if (state.init === 'random') openQ.set('seed', '1');
       const card = h('a', { class: 'tile', href: href(cfg.id, openQ), title: `Open ${code}` }, c, h('span', { class: 'tile-label' }, String(code)));
-      cleanups.push(whenVisible(card, () => {
-        const steps = state.steps;
-        const init = buildInit({ kind: state.init, pattern: '1', density: 0.5, seed: 1, width: state.init === 'random' ? 2 * steps + 1 : 0 }, cfg.k, cfg.r, steps, state.init === 'random' ? 'wrap' : 'infinite');
-        paintCA(c, evolve(specOf(cfg, code), init, steps, state.init === 'random' ? 'wrap' : 'infinite'), cfg.k);
-      }));
+      cleanups.push(whenVisible(card, () => paintCA(c, res.evolutions[i], cfg.k)));
       return card;
     }));
   };
@@ -285,6 +298,6 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
       field('Open', jump),
       count),
     grid));
-  render();
-  return () => cleanups.forEach((c) => c());
+  void render();
+  return () => { renderId++; cleanups.forEach((c) => c()); };
 }
