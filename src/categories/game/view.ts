@@ -5,11 +5,12 @@ import { randomSeed } from '../../lib/rng';
 import { getDevice } from '../../gpu/device';
 import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
-import { css, initParticles, PALETTE } from '../particles/model';
-import { Counters, GameGpu, GpuBullet } from './gpu';
+import { css, DT, initParticles, PALETTE } from '../particles/model';
+import { Counters, GameGpu, GpuBullet, MAX_FLYERS, packExtra, PUSH_SCALE } from './gpu';
+import { feedPlants, makeFlyers, makePlants, Plant, PLANT, pushPlant, relax } from './plants';
 import {
   AMMO, applyContacts, Bullet, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
-  seasonName, seedFromQuery, startTick, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
+  seasonName, seedFromQuery, startTick, K_ALL, WOOD, FLYER, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
 } from './world';
 
 const BG: [number, number, number] = [0.025, 0.03, 0.045];
@@ -49,7 +50,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let generation = 0;
   let flash = 0;
   const keys = new Set<string>();
-  const forces = { matrix: new Array(world.k * world.k).fill(0), ship: new Array(world.k).fill(0) };
+  const forces = { matrix: new Array(K_ALL * K_ALL).fill(0), ship: new Array(world.k).fill(0) };
+  let plants: Plant[] = [];
+  let growth = 0;
 
   // ------------------------------------------------------------------ DOM
   const canvas = h('canvas', { class: 'sp-canvas' });
@@ -77,7 +80,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     h('div', {}, h('i', { style: { background: css(HAZARD) } }), h('b', {}, 'Red'), ' bites. Each touch costs hull.'),
     h('div', {}, h('i', { style: { background: css(FOOD) } }), h('b', {}, 'Green'), ' is food: score, and it patches the hull.'),
     h('div', {}, h('i', { style: { background: css(AMMO) } }), h('b', {}, 'Yellow'), ' is ammo. Fire it back out with Space.'),
-    h('div', {}, h('i', { style: { background: css(3) } }), h('i', { style: { background: css(4) } }), h('b', {}, 'Blue, purple'), ' are wildlife, harmless.'));
+    h('div', {}, h('i', { style: { background: css(3) } }), h('i', { style: { background: css(4) } }), h('b', {}, 'Blue, purple'), ' are wildlife, harmless.'),
+    h('div', {}, h('i', { style: { background: css(WOOD) } }), h('b', {}, 'Cyan'), ' plants grow where they are fed. Fly through them to free trapped food.'),
+    h('div', {}, h('i', { style: { background: css(FLYER) } }), h('b', {}, 'Pink'), ' flyers flock and herd the swarms. Harmless.'));
   const keysHelp = () => h('p', { class: 'sp-keys' }, h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'D'), ' or arrows to fly, ', h('kbd', {}, 'S'), ' to brake, ', h('kbd', {}, 'Space'), ' to shoot, ', h('kbd', {}, 'P'), ' pause, ', h('kbd', {}, 'R'), ' restart, ', h('kbd', {}, 'N'), ' new map, mouse wheel to zoom, ', h('kbd', {}, '`'), ' developer stats.');
 
   const showOverlay = () => {
@@ -128,6 +133,12 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     setPhase('loading');
     if (!gpu) return;
     gpu.load(initParticles(world.n, world.k, s), world);
+    plants = makePlants(s, world.r);
+    growth = 0;
+    gpu.useStatics();
+    for (const p of plants) uploadPlant(p, true);
+    const fl = makeFlyers(s, MAX_FLYERS);
+    gpu.setFlyers(fl.xs, fl.ys, fl.vxs, fl.vys);
     // Run the warm-up in chunks so the page stays responsive on slow adapters.
     while (tick < t0) {
       const n = Math.min(30, t0 - tick);
@@ -151,6 +162,45 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     const used = new Set(bullets.map((b) => b.id));
     for (let i = 0; i < MAX_BULLETS; i++) if (!used.has(i)) return i;
     return -1;
+  };
+
+  /** Sends a plant's vertex positions (and, after growth, its colours) to its GPU slots. */
+  const uploadPlant = (p: Plant, withInfo: boolean) => {
+    if (!gpu) return;
+    const base = p.id * PLANT.cap;
+    let info: Uint32Array<ArrayBuffer> | null = null;
+    if (withInfo) {
+      info = new Uint32Array(PLANT.cap).fill(15);
+      for (let s = 0; s < p.ids.length; s++) info[s] = packExtra(p.colour[s], false, p.feed, base + s);
+    }
+    gpu.setStatics(base, p.xs, p.ys, info);
+  };
+  /** Plants: feed them with the contact counts, let new growth settle, and keep the GPU copy current. */
+  const pdx = new Float64Array(PLANT.cap), pdy = new Float64Array(PLANT.cap);
+  const tendPlants = (touch: Uint32Array | null, push: Int32Array | null, prevPush: Int32Array | null) => {
+    const grown = new Set<Plant>();
+    const moved = new Set<Plant>();
+    for (const p of plants) {
+      pdx.fill(0); pdy.fill(0);
+      if (push && prevPush) {
+        for (let s = 0; s < p.ids.length; s++) {
+          const k = 2 * (p.id * PLANT.cap + s);
+          pdx[s] = ((push[k] - prevPush[k]) | 0) / PUSH_SCALE;
+          pdy[s] = ((push[k + 1] - prevPush[k + 1]) | 0) / PUSH_SCALE;
+        }
+      }
+      if (pushPlant(p, pdx, pdy, ship.x, ship.y, phase === 'playing' ? SHIP.radius : 0, DT)) moved.add(p);
+    }
+    if (touch) {
+      for (const p of plants) {
+        const before = p.growthEvents;
+        feedPlants([p], touch, tick, world.r);
+        if (p.growthEvents !== before) { grown.add(p); growth += p.growthEvents - before; }
+      }
+    }
+    for (const p of plants) {
+      if (p.heat > 0 || grown.has(p) || moved.has(p)) { relax(p, world.r, 4); uploadPlant(p, grown.has(p)); }
+    }
   };
 
   const upload = (alive: boolean) => {
@@ -221,6 +271,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     if (gpu) gpu.profiling = debugOn;
   };
   const ease = (old: number, v: number) => (old ? old * 0.9 + v * 0.1 : v);
+  const plantVerts = () => plants.reduce((a, p) => a + p.ids.length, 0);
   const updateDebug = (now: number) => {
     if (!debugOn || !gpu || now - perf.lastText < 250) return;
     perf.lastText = now;
@@ -242,18 +293,21 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       '',
       t ? `GPU per step (timestamp queries)` : gpu.canTime ? 'GPU per step: waiting for samples…' : 'GPU per step: this adapter has no timestamp queries',
       ...(t ? [
-        `  grid binning ${fmt(t.binning, 3)} ms   clear+count+scan+scatter`,
-        `  forces       ${fmt(t.forces, 3)} ms   pairs + bullets + ship + respawn`,
+        `  grid binning ${fmt(t.binning, 3)} ms   clear+count+scan+scatter (particles and extras)`,
+        `  flocking     ${fmt(t.flock, 3)} ms   ${gpu.flyers} flyers`,
+        `  forces       ${fmt(t.forces, 3)} ms   pairs + plants/flyers + bullets + ship + respawn`,
         `  render       ${fmt(t.render, 3)} ms   per frame`,
-        `  per second   ${fmt(((t.binning + t.forces) * tps + t.render * perf.fps) / 10, 1)} % of GPU time`,
+        `  per second   ${fmt(((t.binning + t.flock + t.forces) * tps + t.render * perf.fps) / 10, 1)} % of GPU time`,
       ] : []),
       '',
       `Workload per step`,
       `  particles        ${n.toLocaleString()}  in a ${Math.round(Math.sqrt(cells))}² grid, ${perCell.toFixed(1)} per cell`,
       `  pair checks      ${Math.round(pairChecks).toLocaleString()}  (${(pairChecks / n).toFixed(0)} per particle, ~${inReach.toFixed(0)} in reach)`,
+      `  extra checks     ~${Math.round(n * 9 * (plantVerts() + gpu.flyers) / cells).toLocaleString()}  (${plantVerts()} plant vertices in ${plants.length} plants, ${gpu.flyers} flyers)`,
       `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
+      `  plant growth     ${growth} events so far (CPU: rule matching + spring layout)`,
       `  ship checks      ${n.toLocaleString()}  (~${shipReach.toFixed(0)} particles inside its reach)`,
-      `  season update    ${(world.k * world.k).toString()} matrix entries uploaded per frame`,
+      `  season update    ${K_ALL * K_ALL} matrix entries uploaded per frame`,
     ];
     debugBox.textContent = lines.join('\n');
   };
@@ -267,6 +321,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
 
   const absorb = (c: Counters | null) => {
     if (!c || !last) { if (c) last = c; return; }
+    tendPlants(c.touch, c.push, last.push);
     const d = { bites: c.bites - last.bites, food: c.food - last.food, ammo: c.ammo - last.ammo, kills: c.kills - last.kills };
     if (phase === 'playing') {
       const before = ship.hull;
@@ -345,6 +400,40 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       g.fillStyle = grad;
       g.fillRect(0, 0, W, H);
       flash = Math.max(0, flash - dt * 2.5);
+    }
+
+    // Plants: edges as faint lines under the GPU-drawn vertices; anchored vertices get a ring.
+    const toScreen = (x: number, y: number): [number, number] => {
+      let dx = x - ship.x, dy = y - ship.y;
+      dx -= Math.round(dx); dy -= Math.round(dy);
+      return [cx + dx * base, cy + dy * base];
+    };
+    g.lineWidth = Math.max(1, base * world.r * 0.05);
+    for (const p of plants) {
+      const [rx, ry] = toScreen(p.rootX, p.rootY);
+      if (rx < -W || rx > 2 * W || ry < -H || ry > 2 * H) continue;
+      g.strokeStyle = rgba(WOOD, 0.35);
+      g.beginPath();
+      for (const e of p.edges) {
+        for (let j = 0; j + 1 < e.length; j++) {
+          const a = p.slot.get(e[j])!, b = p.slot.get(e[j + 1])!;
+          const [x1, y1] = toScreen(p.xs[a], p.ys[a]);
+          let x2 = x1 + (p.xs[b] - p.xs[a] - Math.round(p.xs[b] - p.xs[a])) * base;
+          let y2 = y1 + (p.ys[b] - p.ys[a] - Math.round(p.ys[b] - p.ys[a])) * base;
+          if (!Number.isFinite(x2)) { x2 = x1; y2 = y1; }
+          g.moveTo(x1, y1); g.lineTo(x2, y2);
+        }
+      }
+      g.stroke();
+      g.strokeStyle = 'rgba(230,240,255,0.3)';
+      g.beginPath();
+      const ring = Math.max(2.5, base * world.r * 0.16);
+      for (let s2 = 0; s2 < p.ids.length; s2++) {
+        if (!p.anchored[s2]) continue;
+        const [x, y] = toScreen(p.xs[s2], p.ys[s2]);
+        g.moveTo(x + ring, y); g.arc(x, y, ring, 0, Math.PI * 2);
+      }
+      g.stroke();
     }
 
     // Bullets, at their wrapped offset from the ship.
