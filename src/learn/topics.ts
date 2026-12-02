@@ -1,4 +1,5 @@
 import { ECA, TCA3 } from '../categories/registry';
+import { forceCurveWidget, motifDemos, oneColourDemo, symmetryDemo } from './particles';
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
@@ -20,7 +21,7 @@ export interface Topic {
   title: string;
   summary: string;
   /** Section on the Learn index. */
-  section: 'Foundations' | 'Cellular automata' | 'Hypergraphs' | 'Big ideas';
+  section: 'Foundations' | 'Cellular automata' | 'Hypergraphs' | 'Particle systems' | 'Big ideas';
   blocks: Block[];
 }
 
@@ -224,6 +225,73 @@ export const TOPICS: Topic[] = [
         { label: 'Ring subdivision (d → 1)', href: '#/hypergraph?rule=%7B%7Bx%2Cy%7D%7D%20-%3E%20%7B%7Bx%2Cz%7D%2C%7Bz%2Cy%7D%7D&init=%7B%7B0%2C0%7D%7D&t=8' },
         { label: 'Binary tree (d keeps growing)', href: '#/hypergraph?rule=%7B%7Bx%2Cy%7D%7D%20-%3E%20%7B%7Bx%2Cy%7D%2C%7By%2Cz%7D%7D&init=%7B%7B0%2C1%7D%7D&t=11' },
       ] },
+    ],
+  },
+  {
+    id: 'particle-life',
+    section: 'Particle systems',
+    title: 'Particle Life: forces from a matrix',
+    summary: 'Coloured dots, one table of numbers, and a single force law. How the simulation works.',
+    blocks: [
+      '[[particle-life|Particle Life]] goes back to Jeffrey Ventrella’s *Clusters* and was later popularised under its current name by open-source versions and videos, notably Tom Mohr’s. It is not a cellular automaton: there is no grid and particles move smoothly. But it belongs in this app for the same reason as rule 30: a rule you can write on a napkin produces behaviour you would never guess from reading it.',
+      { h: 'The ingredients' },
+      { list: [
+        '**Particles** of k colours, scattered at random in a square world that wraps around at the edges (a [[torus]]).',
+        'An [[attraction-matrix]]: a k × k table of numbers between −1 and 1. Entry (row i, column j) says how strongly a particle of colour i is pulled towards (positive) or pushed away from (negative) a particle of colour j.',
+        'An [[interaction-radius]]: particles further apart than this ignore each other.',
+        '[[friction|Friction]]: at every step each particle keeps only part of its speed, so motion dies out unless something keeps feeding it.',
+      ] },
+      { h: 'The force law' },
+      'Take two particles at some distance. If they are very close (inside the [[repulsion-core]]), they push apart, whatever their colours. This stops everything collapsing into a point and gives clumps a size. Further out, up to the radius, the matrix takes over: the force rises from 0 to the matrix value and back to 0, like a tent. Beyond the radius there is nothing.',
+      { widget: () => forceCurveWidget() },
+      'Each step, every particle adds up these forces from all its neighbours, adds the result to its velocity, shrinks its velocity by the friction factor, and moves. That is the whole program.',
+      { h: 'Reading the matrix' },
+      'The matrix is read **row by row**: a row lists what one colour *feels*. The diagonal says how a colour treats its own kind: positive diagonal entries make clumps of one colour, negative ones make that colour spread out. Off-diagonal entries are where it gets interesting, because nothing forces entry (i, j) to equal entry (j, i). Red can love yellow while yellow hates red.',
+      { widget: () => oneColourDemo() },
+      { note: 'Density matters more than the particle count. What a particle “sees” is roughly the number of others within its radius, n·π·r² for a world of width 1. The explorer shows that number and, by default, keeps it fixed when you change the count, so 2,000 and 20,000 particles behave alike (the bigger run just has room for more organisms).' },
+      { tryit: [
+        { label: 'Open the explorer', href: '#/particle-life' },
+        { label: 'One colour, self-attracting', href: '#/particle-life?k=1&m=80' },
+        { label: 'Browse random four-colour matrices', href: '#/particle-life/gallery?k=4' },
+      ] },
+    ],
+  },
+  {
+    id: 'particle-organisms',
+    section: 'Particle systems',
+    title: 'Where the organisms come from',
+    summary: 'Why symmetric matrices freeze, asymmetric ones swim, and how membranes, chains and cells appear.',
+    blocks: [
+      'Watch a random matrix for a minute and you will see things that look alive: blobs with a skin, swimmers, worms, cells that split. None of these are in the rules. The rules only say who pulls whom. This page explains the main mechanisms, so that you can design them on purpose.',
+      { h: '1. Symmetric matrices settle down' },
+      'If entry (i, j) equals entry (j, i), every pull is answered by an equal and opposite pull, as in Newton’s third law. Then the forces come from an energy landscape: particles roll downhill, friction removes the energy, and the system ends at rest in some arrangement of clumps. Pretty, but dead. Total [[momentum|momentum]] also stays at zero, so the system as a whole cannot start drifting.',
+      { h: '2. Asymmetry is the engine' },
+      'Now let red be pulled towards yellow while yellow is pushed away from red. When they meet, red chases and yellow flees, and the pair accelerates in yellow’s direction. Forces like this are [[non-reciprocal]]: there is no energy landscape, and energy is pumped in continuously. Friction drains it, and the two balance at a steady cruising speed. A group that moves itself this way is a [[self-propelled]].',
+      { widget: () => symmetryDemo() },
+      'This is the core of the “organism” feeling. Living things are also not at equilibrium: they keep taking in energy and getting rid of it, and they hold their shape *while* doing so. In Particle Life the non-reciprocal forces play the role of food, and friction the role of heat loss.',
+      { h: '3. Motifs to build with' },
+      { list: [
+        '**Cores**: a strongly positive diagonal entry makes a dense blob of that colour.',
+        '**Membranes**: a colour pulled towards a core colour but slightly repelled by itself spreads into a thin shell around the core instead of a lump.',
+        '**Movers**: an off-diagonal pair with opposite signs (one chases, one flees) gives the cluster a direction.',
+        '**Chains**: each colour sticks to itself and is weakly pulled towards the next one, so blobs line up head to tail and slither.',
+        '**Cycles**: red chases yellow, yellow chases green, green chases red. No arrangement can satisfy everyone, so the system never settles.',
+      ] },
+      { widget: () => motifDemos() },
+      'Combine a core, a membrane and a mover and you get a cell that swims. Add a colour that is attracted to the membrane from outside and you may get one cell engulfing another. Most random matrices with five or more colours contain several of these motifs at once, which is why they so often look biological.',
+      { h: 'This is emergence' },
+      'Nothing in the program mentions cells, membranes or swimming. Those words only describe what many particles do together. That is [[emergence]]: the same lesson as rule 30 and the hypergraphs, in a world that looks a lot more like biology.',
+      { h: 'Experiments' },
+      { tryit: [
+        { label: 'Chasers, then press “Make symmetric”', href: '#/particle-life?k=2&m=0,100,-100,0', note: 'motion dies; press Randomize to bring it back' },
+        { label: 'Chasers with a little self-attraction (0.5 on the diagonal)', href: '#/particle-life?k=2&m=50,100,-100,50', note: 'the engines get trapped: red packs inside yellow balls, the forces balance and everything stops' },
+        { label: 'Symmetric preset: change one entry above the diagonal', href: '#/particle-life?k=4&m=80,-40,30,-20,-40,60,-50,40,30,-50,50,10,-20,40,10,90', note: 'watch the readout switch from “Settles down” to “Keeps moving”' },
+        { label: 'Cells with membranes: halve the friction (lower half-life)', href: '#/particle-life?k=6&m=-36,-8,13,-56,25,70,-40,-8,33,14,-2,-49,21,61,-29,60,-73,-1,-86,26,74,87,-39,74,-13,-76,8,-61,16,-78,-39,36,53,-83,-10,85' },
+        { label: 'Snakes: change the colour count from 6 to 3', href: '#/particle-life?k=6&m=100,20,0,0,0,0,0,100,20,0,0,0,0,0,100,20,0,0,0,0,0,100,20,0,0,0,0,0,100,20,20,0,0,0,0,100' },
+        { label: 'Gallery: count movers with and without “Symmetric only”', href: '#/particle-life/gallery?k=5' },
+        { label: 'Press Transpose on any matrix', href: '#/particle-life', note: 'chasers become fleers: does the motion reverse?' },
+      ] },
+      { note: 'Found something alive-looking? Bookmark it: the bookmark stores the matrix, the parameters and the seed of the starting positions, so it replays exactly. With WebGPU on, the runs are not bit-for-bit identical between machines, but they start from the same positions.' },
     ],
   },
   {

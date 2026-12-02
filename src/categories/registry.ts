@@ -1,6 +1,7 @@
 import type { Route } from '../router';
 import { CAConfig, mountCAExplorer, mountCAGallery } from './ca1d/view';
 import { mountHypergraphExplorer, mountHypergraphGallery } from './hypergraph/view';
+import { mountParticleExplorer, mountParticleGallery } from './particles/view';
 
 export interface Category {
   id: string;
@@ -110,6 +111,16 @@ export const CATEGORIES: Category[] = [
     learn: 'hypergraphs',
     mount: (root, route) => (route.path[1] === 'gallery' ? mountHypergraphGallery(root, route.query) : mountHypergraphExplorer(root, route.query)),
   },
+  {
+    id: 'particle-life',
+    name: 'Particle Life',
+    blurb: 'Coloured particles that pull and push each other according to a small matrix of numbers. No grid, no time steps you can see, yet cells, membranes, snakes and swimmers appear from random starts.',
+    space: 'any k×k matrix, up to 8 colours',
+    status: 'ready',
+    learn: 'particle-life',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountParticleGallery(root, route.query) : mountParticleExplorer(root, route.query)),
+  },
+  { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
   { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
   { id: 'turing', name: 'Turing machines', blurb: 'A head with a few states moving on a tape of cells. Numbered by state and colour count.', space: '4,096 (2 states, 2 colours)', status: 'planned' },
   { id: 'mobile', name: 'Mobile automata', blurb: 'Like cellular automata, but only one active cell is updated at each step.', status: 'planned' },
@@ -142,6 +153,12 @@ export const TREE: CategoryGroup[] = [
       { id: 'graphs', name: 'Graphs and hypergraphs', blurb: 'Rewriting networks of relations, where space itself can emerge.', children: ['hypergraph'] },
       { id: 'strings', name: 'Strings and sequences', blurb: 'Rewriting rows of symbols.', children: ['substitution', 'tag', 'multiway'] },
     ],
+  },
+  {
+    id: 'particles',
+    name: 'Particle systems',
+    blurb: 'No grid at all: particles move continuously and interact with whatever is nearby. Not cellular automata, but the same story of simple local rules and emergent structure.',
+    children: ['particle-life', 'boids'],
   },
   {
     id: 'machines',
