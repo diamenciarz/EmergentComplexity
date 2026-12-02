@@ -589,3 +589,12 @@ span.lf-bit { cursor: default; display: inline-block; }
 .lf-nb-grid span { width: 18px; height: 18px; border-radius: 2px; background: var(--surface-2); }
 .lf-nb-grid span.n { background: #6fd3b8; }
 .lf-nb-grid span.c { background: var(--ink); }
+.bd-grid { display: grid; grid-template-columns: 90px repeat(4, minmax(120px, 200px)); gap: 10px; align-items: center; margin-bottom: 20px; }
+.bd-axis, .bd-corner { text-align: center; }
+.bd-row { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+@media (max-width: 700px) { .bd-grid { grid-template-columns: 60px repeat(4, 1fr); gap: 4px; } }
+.lf-fig canvas.bd-mini { width: 200px; height: 200px; image-rendering: auto; }
+.bd-sweep { width: 100%; max-width: 420px; display: block; margin: 8px 0; }
+.bd-sweep .axis { stroke: var(--muted); stroke-width: 1; }
+.bd-sweep .tick { fill: var(--muted); font-size: 10px; }
+.bd-sweep .pt { fill: var(--accent); }

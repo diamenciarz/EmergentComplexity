@@ -13,6 +13,7 @@ import { mountMultiwayExplorer, mountMultiwayGallery } from './multiway/view';
 import { mountLodExplorer } from './lod/view';
 import { mountCcdExplorer } from './ccd/view';
 import { mountLifeExplorer, mountLifeGallery } from './life/view';
+import { mountFlockExplorer, mountFlockGallery } from './boids/view';
 
 export interface Category {
   id: string;
@@ -188,7 +189,15 @@ export const CATEGORIES: Category[] = [
   { id: 'bvh', name: 'Bounding volume hierarchies', blurb: 'Boxes inside boxes: the tree that makes ray tracing and collision queries fast.', status: 'planned' },
   { id: 'marching-squares', name: 'Marching squares', blurb: 'Turning a grid of numbers into smooth outlines, the 2D cousin of marching cubes.', status: 'planned' },
   { id: 'pathfinding', name: 'Pathfinding (A*)', blurb: 'How game characters find their way: searching a graph with a guess of the distance left.', status: 'planned' },
-  { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
+  {
+    id: 'boids',
+    name: 'Flocking (boids)',
+    blurb: 'Birds that steer by three local rules (keep apart, fly the same way, stay together) and form flocks with no leader. Also Vicsek’s model, where copying your neighbours’ heading gives a phase transition from disorder to collective motion.',
+    space: 'rule weights, field of view, noise · boids and Vicsek',
+    status: 'ready',
+    learn: 'boids',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountFlockGallery(root) : mountFlockExplorer(root, route.query)),
+  },
   {
     id: 'life',
     name: 'Life-like automata',

@@ -3,6 +3,8 @@ import { h } from '../ui/dom';
 import { href } from '../router';
 import { fillInit, formatRule, LifeRule, LifeSim, nextCell, parseRLE, parseRule, stampPattern, ALIVE } from '../categories/life/model';
 import { paintCells, ruleTable } from '../categories/life/view';
+import { DEFAULT_FLOCK, FlockParams, FlockSim, flockToQuery, polarisation } from '../categories/boids/model';
+import { paintBirds } from '../categories/boids/view';
 
 /** Learn pages and widgets for Life-like automata. */
 
@@ -232,6 +234,122 @@ export const LIFE_TOPICS: Topic[] = [
         { label: 'The replicator under plain Life', href: '#/life?r=B3/S23&init=pattern&p=replicator&n=256', note: 'remove birth on 6: does it still copy itself?' },
         { label: 'Draw your own', href: '#/life?r=B3/S23&init=empty&n=64', note: 'click to draw cells, then press play; use “Stamp the pattern” to drop gliders' },
       ] },
+    ],
+  },
+];
+
+// ----------------------------------------------------------------- flocking
+
+
+function liveFlock(label: string, p: Partial<FlockParams>, caption: string): HTMLElement {
+  const params: FlockParams = { ...DEFAULT_FLOCK, n: 400, r: 0.08, seed: 2, ...p };
+  const c = h('canvas', { class: 'bd-mini' });
+  let sim = new FlockSim(params);
+  let ticks = 0;
+  const tick = () => {
+    if (!c.isConnected && ticks > 0) return;
+    ticks++;
+    if (sim.steps > 3000) sim = new FlockSim(params);
+    sim.step(); sim.step();
+    paintBirds(c, sim.b, { size: 0.008, colourBy: params.species > 1 ? 'species' : 'heading', px: 300 });
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return h('figure', {}, c, h('figcaption', {}, h('a', { href: href('boids', flockToQuery({ ...params, n: 3000, r: 0.04 })) }, label), h('div', {}, caption)));
+}
+
+const flockFigs = (list: [string, Partial<FlockParams>, string][]) => () => h('div', { class: 'lf-fig' }, list.map(([l, p, c]) => liveFlock(l, p, c)));
+
+/** Measures the Vicsek order parameter at several noise levels, in slices so the page stays responsive. */
+export function vicsekSweep(): HTMLElement {
+  const W = 360, H = 190, L = 36, B = 40, T = 10, R = 10;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('class', 'cv-plot bd-sweep');
+  const sx = (x: number) => L + x * (W - L - R), sy = (y: number) => T + (1 - y) * (H - T - B);
+  const add = (tag: string, attrs: Record<string, string | number>, text?: string) => {
+    const e = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    if (text) e.textContent = text;
+    svg.append(e);
+    return e;
+  };
+  add('line', { x1: L, y1: sy(0), x2: W - R, y2: sy(0), class: 'axis' });
+  add('line', { x1: L, y1: sy(0), x2: L, y2: T, class: 'axis' });
+  for (const v of [0, 0.5, 1]) { add('text', { x: L - 6, y: sy(v) + 4, 'text-anchor': 'end', class: 'tick' }, String(v)); add('text', { x: sx(v), y: sy(0) + 14, 'text-anchor': 'middle', class: 'tick' }, String(v)); }
+  add('text', { x: (L + W) / 2, y: H - 4, 'text-anchor': 'middle', class: 'tick' }, 'noise η (fraction of a full turn)');
+  const status = h('span', { class: 'small muted' });
+  const noises = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    svg.querySelectorAll('.pt').forEach((e) => e.remove());
+    let k = 0;
+    let sim: FlockSim | null = null;
+    let acc = 0, samples = 0;
+    const slice = () => {
+      if (!svg.isConnected) { running = false; return; }
+      if (!sim) sim = new FlockSim({ ...DEFAULT_FLOCK, model: 'vicsek', n: 1000, r: 0.05, noise: noises[k], seed: 7 });
+      for (let s = 0; s < 40; s++) { sim.step(); if (sim.steps > 600 && sim.steps % 10 === 0) { acc += polarisation(sim.b.vx, sim.b.vy); samples++; } }
+      status.textContent = `measuring η = ${noises[k]}…`;
+      if (sim.steps < 1000) { setTimeout(slice, 0); return; }
+      add('circle', { cx: sx(noises[k]), cy: sy(acc / samples), r: 4, class: 'pt' });
+      k++; sim = null; acc = 0; samples = 0;
+      if (k < noises.length) setTimeout(slice, 0);
+      else { running = false; status.textContent = 'done: each point is the average order over steps 600 to 1,000'; }
+    };
+    slice();
+  };
+  return h('figure', { class: 'cv-widget' },
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: run }, 'Measure'), status),
+    svg,
+    h('figcaption', {}, 'Order (the length of the average heading) against noise, for 1,000 Vicsek particles with about 8 neighbours each. Press Measure to run eleven simulations on this page. The order falls from near 1 to near 0 as the noise grows; with more particles the drop gets sharper, which is the signature of a phase transition.'));
+}
+
+export const FLOCK_TOPICS: Topic[] = [
+  {
+    id: 'boids',
+    section: 'Particle systems',
+    title: 'Flocking: boids and the Vicsek model',
+    summary: 'Three steering rules give flocks with no leader; copying your neighbours’ heading gives a phase transition to collective motion.',
+    blocks: [
+      'A flock of starlings turns as one, yet no bird is in charge and none can see more than a few neighbours. In 1987 the computer-graphics researcher Craig Reynolds showed that three local rules are enough to produce flocking. He called his simulated birds **boids**. Each one looks at the others within its [[perception-radius]] and inside its field of view, and steers:',
+      { list: [
+        '**Separation**: away from neighbours that are too close.',
+        '**Alignment**: towards the average heading of its neighbours.',
+        '**Cohesion**: towards the average position of its neighbours.',
+      ] },
+      'Each rule gives a desired direction. The bird turns towards a weighted mix of them, limited by how sharply it can turn, and keeps roughly constant speed. That is all. Nothing in the rules says “form a flock”, but flocks form anyway, split around obstacles and merge again: a textbook example of [[emergence]]. Reynolds’ boids were used for the bat swarms in *Batman Returns* (1992), and the same idea now animates crowds in films and games.',
+      { h: 'Each rule on its own' },
+      'Take the rules apart and you can see what each contributes:',
+      { widget: flockFigs([
+        ['All three', {}, 'flocks that turn, split and merge'],
+        ['No alignment', { wAlign: 0, wCohesion: 1 }, 'clouds that buzz in place'],
+        ['Alignment only', { wAlign: 1, wCohesion: 0, wSeparation: 0 }, 'streams, but no clumps'],
+        ['No rules', { wAlign: 0, wCohesion: 0, wSeparation: 0, noise: 0.5 }, 'a gas of random walkers'],
+      ]) },
+      'Cohesion makes groups, alignment makes them go somewhere, and separation keeps them from collapsing into a point. Two species that flock only with their own kind and avoid the other sort themselves into separate flocks without any rule saying so.',
+      { h: 'The Vicsek model: as simple as it gets' },
+      'In 1995 the physicist Tamás Vicsek and colleagues stripped flocking down further. Every particle moves at the same speed, and at each step takes the **average heading** of all particles within reach (itself included), plus a random error of up to ±η/2. There is no separation and no cohesion.',
+      'The result surprised physicists. With little noise the particles end up moving the same way, all of them, even though each only sees its neighbours. With a lot of noise they never agree. In between there is a sharp change, a [[phase-transition]], like water freezing or a magnet losing its magnetism when heated. The [[order-parameter]] measures it: the length of the average heading, 1 when everyone agrees and near 0 when headings are random.',
+      { widget: vicsekSweep },
+      'Near the transition, the Vicsek model makes dense bands of aligned particles that sweep through a disordered gas. These are well studied, and they are one reason the model became the starting point of the physics of [[self-propelled|self-propelled]] matter: bacteria, cells, birds and fish.',
+      { h: 'Flocking and the other systems here' },
+      { list: [
+        'Like **Particle Life**, boids are particles reacting to neighbours within a radius, and the GPU version uses the same grid trick so each bird only checks nearby cells. But boids steer their *velocity* towards a target instead of adding forces, and they keep a cruising speed, so they never come to rest.',
+        'Like **Life**, the rules are local and identical for everyone, and the interesting objects (flocks, bands) are emergent patterns rather than parts of the rule.',
+      ] },
+      { h: 'Experiments' },
+      { tryit: [
+        { label: 'Narrow the field of view to 90°', href: '#/boids?fov=90&seed=1', note: 'birds only see ahead: do flocks become lines?' },
+        { label: 'Lots of birds, small radius', href: '#/boids?n=30000&r=0.012&seed=1', note: 'many small flocks; the GPU makes this practical' },
+        { label: 'Four species', href: '#/boids?k=4&n=4000&seed=1' },
+        { label: 'Vicsek: raise the noise slowly', href: '#/boids?m=vicsek&eta=0.3&n=8000&r=0.02&seed=1', note: 'watch the order readout drop as you pass about 0.5' },
+        { label: 'Compare rule weights side by side', href: '#/boids/gallery' },
+      ] },
+      { note: 'The GPU and CPU versions do the same update with the same random numbers, and agree to float precision for the first steps. Like any chaotic system, tiny rounding differences then grow, so two runs drift apart while behaving the same way on average.' },
     ],
   },
 ];

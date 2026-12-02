@@ -6,7 +6,7 @@ import { activationShapes, convolutionWidget, flickerDemo, growthWidget, lifeTab
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { MACHINE_TOPICS } from './machineTopics';
 import { STRING_TOPICS } from './stringTopics';
-import { LIFE_TOPICS } from './life';
+import { FLOCK_TOPICS, LIFE_TOPICS } from './life';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
 /**
@@ -385,6 +385,7 @@ export const TOPICS: Topic[] = [
       { note: 'Found something alive-looking? Bookmark it: the bookmark stores the matrix, the parameters and the seed of the starting positions, so it replays exactly. With WebGPU on, the runs are not bit-for-bit identical between machines, but they start from the same positions.' },
     ],
   },
+  ...FLOCK_TOPICS,
   {
     id: 'swarm-pilot',
     section: 'Games',
