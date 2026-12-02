@@ -102,6 +102,19 @@ describe('the ship', () => {
     expect(bullets).toHaveLength(0);
   });
 
+  it('turns food eaten at full health into a shield that takes bites first', () => {
+    const s = newShip(makeWorld(3));
+    s.shield = 0;
+    applyContacts(s, { bites: 0, food: 10, ammo: 0, kills: 0 });
+    expect(s.hull).toBe(SHIP.maxHull);
+    expect(s.armour).toBeCloseTo(10 * SHIP.armourPerFood);
+    applyContacts(s, { bites: 1, food: 0, ammo: 0, kills: 0 });
+    expect(s.hull).toBe(SHIP.maxHull);
+    expect(s.armour).toBeCloseTo(10 * SHIP.armourPerFood - SHIP.bite);
+    applyContacts(s, { bites: 0, food: 1000, ammo: 0, kills: 0 });
+    expect(s.armour).toBe(SHIP.maxArmour);
+  });
+
   it('takes bites only after the launch shield is gone, and eats', () => {
     const s = newShip(makeWorld(3));
     applyContacts(s, { bites: 3, food: 0, ammo: 0, kills: 0 });

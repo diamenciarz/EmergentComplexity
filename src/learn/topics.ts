@@ -390,7 +390,7 @@ export const TOPICS: Topic[] = [
       { h: 'Colours with jobs' },
       { list: [
         '**Red** is the hazard. A red dot that touches you tears your membrane.',
-        '**Green** is food. Swallowing it scores and heals you.',
+        '**Green** is food. Swallowing it scores and heals you; at full health it builds up a shield instead.',
         '**Yellow** is ammo. Touching it loads it; Space fires it back out.',
         '**Blue and purple** are wildlife. They do nothing to you, but they push and pull the other colours, so they shape where food and hazards gather.',
       ] },

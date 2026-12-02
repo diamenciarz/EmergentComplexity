@@ -93,7 +93,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   // ------------------------------------------------------------ overlays
   const legend = () => h('div', { class: 'sp-legend' },
     h('div', {}, h('i', { style: { background: css(HAZARD) } }), h('b', {}, 'Red'), ' bites. Each touch tears your membrane.'),
-    h('div', {}, h('i', { style: { background: css(FOOD) } }), h('b', {}, 'Green'), ' is food: score, and it heals the membrane.'),
+    h('div', {}, h('i', { style: { background: css(FOOD) } }), h('b', {}, 'Green'), ' is food: score, and it heals the membrane. At full health it builds a shield.'),
     h('div', {}, h('i', { style: { background: css(AMMO) } }), h('b', {}, 'Yellow'), ' is ammo. Fire it back out with Space.'),
     h('div', {}, h('i', { style: { background: css(3) } }), h('i', { style: { background: css(4) } }), h('b', {}, 'Blue, purple'), ' are wildlife, harmless.'),
     h('div', {}, h('i', { style: { background: css(WOOD) } }), h('b', {}, 'Cyan'), ' plants grow where they are fed. Swim through them to free trapped food.'),
@@ -347,9 +347,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     tendPlants(c.touch, c.push, last.push);
     const d = { bites: c.bites - last.bites, food: c.food - last.food, ammo: c.ammo - last.ammo, kills: c.kills - last.kills };
     if (phase === 'playing') {
-      const before = ship.hull;
+      const before = ship.hull + ship.armour;
       applyContacts(ship, d);
-      if (ship.hull < before) flash = 1;
+      if (ship.hull + ship.armour < before) flash = ship.hull < before - ship.armour ? 1 : 0.4;
       if (ship.hull <= 0) {
         if (ship.food > loadBest(seed)) saveBest(seed, ship.food);
         setPhase('over');
@@ -489,7 +489,13 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     g.fillStyle = hp > 0.5 ? '#4ade80' : hp > 0.25 ? '#facc15' : '#f87171';
     g.fillRect(pad + 40, pad, hullW * hp, 12);
     g.fillStyle = '#cfd6e4';
-    g.fillText(`${Math.ceil(Math.max(0, ship.hull))}`, pad + 48 + hullW, pad + 6);
+    if (ship.armour > 0) {
+      // The shield as a blue band over the health bar.
+      g.fillStyle = 'rgba(96,165,250,0.95)';
+      g.fillRect(pad + 40, pad - 3, hullW * (ship.armour / SHIP.maxArmour), 4);
+    }
+    g.fillStyle = '#cfd6e4';
+    g.fillText(`${Math.ceil(Math.max(0, ship.hull))}${ship.armour >= 1 ? ` +${Math.floor(ship.armour)}` : ''}`, pad + 48 + hullW, pad + 6);
     const stat = (x: number, y: number, colour: number, label: string) => {
       g.fillStyle = css(colour);
       g.beginPath(); g.arc(x + 5, y, 5, 0, Math.PI * 2); g.fill();
@@ -515,6 +521,13 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       g.strokeStyle = `rgba(140,200,255,${0.3 + 0.25 * Math.sin(now * 11)})`;
       g.lineWidth = 2;
       g.beginPath(); g.arc(0, 0, s * 1.8, 0, Math.PI * 2); g.stroke();
+    }
+    if (ship.armour > 0) {
+      // Shield: a soft blue halo whose strength follows the shield points.
+      const a = ship.armour / SHIP.maxArmour;
+      g.strokeStyle = `rgba(96,165,250,${0.25 + 0.5 * a})`;
+      g.lineWidth = Math.max(1.5, s * (0.08 + 0.12 * a));
+      g.beginPath(); g.arc(0, 0, s * 1.45, 0, Math.PI * 2); g.stroke();
     }
     g.rotate(ship.angle);
     // Flagellum: a travelling wave behind the cell, faster and longer when swimming fast.

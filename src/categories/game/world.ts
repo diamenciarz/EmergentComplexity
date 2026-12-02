@@ -155,6 +155,8 @@ export interface Ship {
   /** Heading in radians; 0 points right, angles grow clockwise on screen (y points down). */
   angle: number;
   hull: number;
+  /** Shield points, built up by eating food while the hull is full. Bites take the shield first. */
+  armour: number;
   ammo: number;
   food: number;
   kills: number;
@@ -193,6 +195,10 @@ export const SHIP = {
   swimDrag: 0.12,
   swimTurn: 9,
   maxHull: 100,
+  /** Largest shield food can build up once health is full. */
+  maxArmour: 50,
+  /** Shield gained per food dot eaten at full health. */
+  armourPerFood: 0.5,
   startAmmo: 15,
   maxAmmo: 60,
   /** Ammo gained per yellow dot picked up. */
@@ -208,7 +214,7 @@ export const SHIP = {
 
 export function newShip(w: WorldSpec): Ship {
   const r = rng((w.seed ^ 0xc0ffee) >>> 0);
-  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0 };
+  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, armour: 0, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0 };
 }
 
 const wrap = (x: number) => x - Math.floor(x);
@@ -270,8 +276,17 @@ export function applyContacts(s: Ship, d: { bites: number; food: number; ammo: n
   s.food += d.food;
   s.kills += d.kills;
   s.ammo = Math.min(SHIP.maxAmmo, s.ammo + d.ammo * SHIP.ammoPerDot);
-  if (s.shield <= 0) s.hull -= d.bites * SHIP.bite;
-  s.hull = clamp(s.hull + d.food * SHIP.repair, 0, SHIP.maxHull);
+  if (s.shield <= 0) {
+    let dmg = d.bites * SHIP.bite;
+    const absorbed = Math.min(s.armour, dmg);
+    s.armour -= absorbed; dmg -= absorbed;
+    s.hull -= dmg;
+  }
+  // Food heals first; whatever healing isn't needed builds the shield.
+  const heal = d.food * SHIP.repair;
+  const used = Math.min(heal, Math.max(0, SHIP.maxHull - s.hull));
+  s.hull = clamp(s.hull + used, 0, SHIP.maxHull);
+  if (heal > used) s.armour = Math.min(SHIP.maxArmour, s.armour + ((heal - used) / SHIP.repair) * SHIP.armourPerFood);
 }
 
 // ------------------------------------------------------------------- seeds
