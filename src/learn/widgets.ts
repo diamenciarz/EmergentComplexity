@@ -9,6 +9,7 @@ import { drawHypergraph, fitView } from '../categories/hypergraph/draw';
 import { Edge, evolveHypergraph, formatEdges, parseRules, parseState, signature, step } from '../categories/hypergraph/model';
 import { estimateDimension } from '../categories/hypergraph/dimension';
 import { md } from './markup';
+import { setExpander } from '../ui/expand';
 
 function rgb(c: [number, number, number]): string { return `rgb(${c.join(',')})`; }
 
@@ -116,10 +117,11 @@ export function centreColumn(): HTMLElement {
     h('p', { class: 'muted' }, `${ones} ones and ${bits.length - ones} zeros. No pattern has ever been found in this sequence, even though it comes from an 8-case rule and one black cell.`));
 }
 
-function drawSmall(canvas: HTMLCanvasElement, edges: Edge[], w = 170, hgt = 130): void {
-  const layout = new ForceLayout();
-  layout.sync(edges);
-  layout.tick(400);
+function drawSmall(canvas: HTMLCanvasElement, edges: Edge[], w = 170, hgt = 130, given?: ForceLayout): void {
+  const layout = given ?? new ForceLayout();
+  if (!given) { layout.sync(edges); layout.tick(400); }
+  // Expanding redraws the same layout at full size.
+  setExpander(canvas, (ew, eh) => { const c = h('canvas', {}); drawSmall(c, edges, ew, eh, layout); return c; });
   const dpr = window.devicePixelRatio || 1;
   canvas.width = w * dpr; canvas.height = hgt * dpr;
   canvas.style.width = `${w}px`; canvas.style.height = `${hgt}px`;

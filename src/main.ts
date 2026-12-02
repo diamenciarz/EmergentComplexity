@@ -6,6 +6,7 @@ import { loadBookmarks, onBookmarksChange } from './bookmarks/store';
 import { currentRoute, href } from './router';
 import { h } from './ui/dom';
 import { mountGpuPage } from './gpu/view';
+import { installExpand } from './ui/expand';
 import { getDevice } from './gpu/device';
 import { appVersion, checkForUpdates, isDesktop } from './desktop/updater';
 
@@ -126,6 +127,7 @@ function render(): void {
 }
 
 applyTheme();
+installExpand();
 app.append(nav, main);
 window.addEventListener('hashchange', render);
 onBookmarksChange(renderNav);
