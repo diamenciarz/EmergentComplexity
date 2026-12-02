@@ -4,6 +4,7 @@ import { seasonWidget } from './game';
 import { activationShapes, convolutionWidget, flickerDemo, growthWidget, lifeTable, orbiumVariants, presetDemos, ringKernelWidget } from './conv';
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { MACHINE_TOPICS } from './machineTopics';
+import { STRING_TOPICS } from './stringTopics';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
 /**
@@ -426,6 +427,7 @@ export const TOPICS: Topic[] = [
     ],
   },
   ...MACHINE_TOPICS,
+  ...STRING_TOPICS,
   {
     id: 'irreducibility',
     section: 'Big ideas',
