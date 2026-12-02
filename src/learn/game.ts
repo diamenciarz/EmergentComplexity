@@ -1,6 +1,6 @@
 import { h } from '../ui/dom';
 import { css } from '../categories/particles/model';
-import { danger, makeWorld, ROLE_NAMES, seasonName, TICKS_PER_SECOND, WorldSpec } from '../categories/game/world';
+import { danger, makeWorld, ROLE_NAMES, startTick, TICKS_PER_SECOND, WorldSpec } from '../categories/game/world';
 
 /** Learn widget: the weather of a Swarm Pilot map, worked out from its seed alone. */
 export function seasonWidget(initial = 1234): HTMLElement {
@@ -18,7 +18,7 @@ export function seasonWidget(initial = 1234): HTMLElement {
     for (let i = 0; i < k; i++) {
       g.append(h('span', { class: 'sp-w-sw', style: { background: css(i) }, title: `felt by ${ROLE_NAMES[i].toLowerCase()}` }));
       for (let j = 0; j <= k; j++) {
-        const v = j < k ? m[i * k + j] : ship[i];
+        const v = Math.round((j < k ? m[i * k + j] : ship[i]) * 10) / 10;
         const a = Math.min(1, Math.abs(v));
         g.append(h('span', { class: 'sp-w-cell', style: { background: v >= 0 ? `rgba(34,197,94,${0.12 + 0.75 * a})` : `rgba(239,68,68,${0.12 + 0.75 * a})` }, title: v.toFixed(2) }, (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace(/^0/, '')));
       }
@@ -33,8 +33,9 @@ export function seasonWidget(initial = 1234): HTMLElement {
     const W = chart.width, H = chart.height, minutes = 10, B = 18;
     ctx.clearRect(0, 0, W, H);
     let calm = 0;
+    const t0 = startTick(w);
     for (let x = 0; x < W; x++) {
-      const d = danger(w, (x / W) * minutes * 60 * TICKS_PER_SECOND);
+      const d = danger(w, t0 + (x / W) * minutes * 60 * TICKS_PER_SECOND);
       if (d < 0.3) calm++;
       ctx.fillStyle = `hsl(${Math.round(130 - 130 * d)}, 75%, 50%)`;
       const bh = Math.max(1, d * (H - B - 4));
@@ -43,7 +44,7 @@ export function seasonWidget(initial = 1234): HTMLElement {
     ctx.fillStyle = '#888';
     ctx.font = '11px sans-serif';
     for (let m = 0; m <= minutes; m += 2) { ctx.fillText(`${m} min`, Math.min(W - 34, (m / minutes) * W), H - 4); }
-    caption.textContent = `Map ${seed}: calm for about ${Math.round((calm / W) * 100)}% of the first ten minutes. It starts ${seasonName(danger(w, 0)).toLowerCase()}. The season cycle is ${Math.round(w.season.p1 / TICKS_PER_SECOND)} s long, with a second, shorter wave of ${Math.round(w.season.p2 / TICKS_PER_SECOND)} s on top, so no two storms are the same.`;
+    caption.textContent = `Map ${seed}: calm for about ${Math.round((calm / W) * 100)}% of the first ten minutes of play (every map starts at its first calm moment). The season cycle is ${Math.round(w.season.p1 / TICKS_PER_SECOND)} s long, with a second, shorter wave of ${Math.round(w.season.p2 / TICKS_PER_SECOND)} s on top, so no two storms are the same.`;
     mats.replaceChildren(grid(w, w.calm, w.shipCalm, 'Calm matrix'), grid(w, w.storm, w.shipStorm, 'Storm matrix'));
   };
   seedIn.addEventListener('input', render);
