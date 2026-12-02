@@ -1,6 +1,6 @@
-import { DT, frictionFactor, gridSize, MAX_COLOURS, Particles, PALETTE } from '../particles/model';
+import { DT, frictionFactor, gridSize, Particles, PALETTE } from '../particles/model';
 import { tileCounts } from '../particles/gpu';
-import { AMMO, FOOD, HAZARD, MAX_BULLETS, SHIP, WorldSpec } from './world';
+import { AMMO, FLYER, FOOD, HAZARD, K_ALL, MAX_BULLETS, SHIP, WorldSpec } from './world';
 
 /**
  * The Particle Life GPU step from ../particles/gpu.ts, extended for the game:
@@ -16,28 +16,83 @@ import { AMMO, FOOD, HAZARD, MAX_BULLETS, SHIP, WorldSpec } from './world';
  *   position hashed from the map seed, the step and the slot, so the number of
  *   particles of each colour never changes.
  *
- * Events are counted with atomics into a small buffer that only ever grows;
- * the CPU reads it back every frame and works with the differences.
+ * On top of the particles live the "extras", in the same buffers after the
+ * n particles: plant vertices (positions written by the CPU, which grows and
+ * lays out the plants) and flyers (boids, moved by their own kernel). Extras
+ * get their own grid each step. Particles feel every extra through its column
+ * of the attraction matrix, but extras feel nothing from particles: flyers only
+ * flock, avoid plants and flee the ship. Particles of a plant's food colour that
+ * touch one of its vertices are counted, and the CPU uses those counts to grow it.
+ *
+ * Events are counted with atomics into a buffer that only ever grows; the CPU
+ * reads it back every frame and works with the differences.
+ *
+ * Extra info word: bits 0–3 colour (15 = empty slot), bit 4 flyer, bits 5–7 the
+ * colour a plant vertex feeds on, bits 8+ the extra's own index.
  */
 
 const MAX_GRID = 100;
 const MAX_CELLS = MAX_GRID * MAX_GRID;
+/** Offset of the extras' grid inside the counts and starts buffers. */
+const EOFF = MAX_CELLS + 1;
+
+/** Plant vertex slots (plants × cap), then flyer slots. */
+export const MAX_STATIC = 9 * 110;
+export const MAX_FLYERS = 480;
+export const MAX_EXTRA = MAX_STATIC + MAX_FLYERS;
+export const EMPTY = 15;
+export const FLYER_BIT = 16;
+export const packExtra = (colour: number, flyer: boolean, feed: number, index: number) => (colour & 15) | (flyer ? FLYER_BIT : 0) | ((feed & 7) << 5) | (index << 8);
+
 /**
- * counters: [bites, food, ammo, kills, tick, pad×3, then per bullet slot the uid of the last bullet
- * in that slot that hit something]. A bullet destroys exactly one hazard: the first one to raise its
- * slot to the bullet's uid with atomicMax wins, and from then on the bullet is spent.
+ * counters: [bites, food, ammo, kills, tick, pad×3, per bullet slot the uid of the last bullet in that
+ * slot that hit something, then contact totals per plant vertex slot]. A bullet destroys exactly one
+ * hazard: the first one to raise its slot to the bullet's uid with atomicMax wins.
  */
 const C_TICK = 4;
 const C_HITS = 8;
-const COUNTERS = C_HITS + MAX_BULLETS;
+const C_TOUCH = C_HITS + MAX_BULLETS;
+/** Then, per plant vertex slot, the summed push particles gave it (x, y), as wrapping fixed-point integers. */
+const C_PUSH = C_TOUCH + MAX_STATIC;
+export const PUSH_SCALE = 1e7;
+const COUNTERS = C_PUSH + 2 * MAX_STATIC;
+
+/** Flocking parameters, in units of the interaction radius r and world widths per time unit. */
+export const FLOCK = { sight: 1.2, personal: 0.4, maxSpeed: 0.075, minSpeed: 0.035, align: 3, cohere: 1.1, separate: 2, avoid: 3, flee: 4 };
+
+const scanKernel = (name: string, off: number) => /* wgsl */ `
+@compute @workgroup_size(256) fn ${name}(@builtin(local_invocation_id) lid: vec3u) {
+  let t = lid.x;
+  let per = (P.cells + 255u) / 256u;
+  let a = min(t * per, P.cells);
+  let b = min(a + per, P.cells);
+  var s = 0u;
+  for (var c = a; c < b; c++) { s += atomicLoad(&counts[${off}u + c]); }
+  part[t] = s;
+  workgroupBarrier();
+  if (t == 0u) {
+    var acc = 0u;
+    for (var j = 0u; j < 256u; j++) { let v = part[j]; part[j] = acc; acc += v; }
+    starts[${off}u + P.cells] = acc;
+  }
+  workgroupBarrier();
+  var acc = part[t];
+  for (var c = a; c < b; c++) {
+    let v = atomicLoad(&counts[${off}u + c]);
+    starts[${off}u + c] = acc;
+    atomicStore(&counts[${off}u + c], acc); // becomes the write cursor for scatter
+    acc += v;
+  }
+}`;
 
 const COMPUTE = /* wgsl */ `
 struct Params { n: u32, k: u32, g: u32, cells: u32, r: f32, beta: f32, force: f32, fric: f32, dt: f32, p0: f32, p1: f32, p2: f32 };
 struct Game {
   ship: vec4f,      // x, y, reach (world units), contact radius
   misc: vec4f,      // ship pull, bullet radius, respawn exclusion radius, ship alive (1/0)
-  info: vec4u,      // seed, bullet count, unused, unused
+  info: vec4u,      // seed, bullet count, extras count, first flyer slot
   react: array<vec4f, 2>,
+  flock: array<vec4f, 3>,
   bullets: array<vec4f, ${MAX_BULLETS}>, // x, y, slot, uid (bits of a u32)
 };
 @group(0) @binding(0) var<uniform> P: Params;
@@ -56,49 +111,40 @@ fn cellXY(p: vec2f) -> vec2u {
   return vec2u(min(u32(p.x * gf), P.g - 1u), min(u32(p.y * gf), P.g - 1u));
 }
 fn cellOf(p: vec2f) -> u32 { let c = cellXY(p); return c.x * P.g + c.y; }
+fn wrapd(d: vec2f) -> vec2f { return d - round(d); }
 
 @compute @workgroup_size(256) fn clear(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x < P.cells) { atomicStore(&counts[id.x], 0u); }
+  if (id.x < P.cells) { atomicStore(&counts[id.x], 0u); atomicStore(&counts[${EOFF}u + id.x], 0u); }
   if (id.x == 0u) { atomicAdd(&C[${C_TICK}u], 1u); }
 }
 
 @compute @workgroup_size(256) fn count(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= P.n) { return; }
-  atomicAdd(&counts[cellOf(A[id.x].xy)], 1u);
+  if (id.x < P.n) { atomicAdd(&counts[cellOf(A[id.x].xy)], 1u); return; }
+  let j = id.x - P.n;
+  if (j < G.info.z && (TA[P.n + j] & 15u) != ${EMPTY}u) { atomicAdd(&counts[${EOFF}u + cellOf(A[P.n + j].xy)], 1u); }
 }
 
 var<workgroup> part: array<u32, 256>;
-@compute @workgroup_size(256) fn scan(@builtin(local_invocation_id) lid: vec3u) {
-  let t = lid.x;
-  let per = (P.cells + 255u) / 256u;
-  let a = min(t * per, P.cells);
-  let b = min(a + per, P.cells);
-  var s = 0u;
-  for (var c = a; c < b; c++) { s += atomicLoad(&counts[c]); }
-  part[t] = s;
-  workgroupBarrier();
-  if (t == 0u) {
-    var acc = 0u;
-    for (var j = 0u; j < 256u; j++) { let v = part[j]; part[j] = acc; acc += v; }
-    starts[P.cells] = acc;
-  }
-  workgroupBarrier();
-  var acc = part[t];
-  for (var c = a; c < b; c++) {
-    let v = atomicLoad(&counts[c]);
-    starts[c] = acc;
-    atomicStore(&counts[c], acc);
-    acc += v;
-  }
-}
+${scanKernel('scan', 0)}
+${scanKernel('escan', EOFF)}
 
 @compute @workgroup_size(256) fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  if (i >= P.n) { return; }
-  let p = A[i];
-  let dst = atomicAdd(&counts[cellOf(p.xy)], 1u);
-  B[dst] = p;
-  TB[dst] = TA[i];
+  if (i < P.n) {
+    let p = A[i];
+    let dst = atomicAdd(&counts[cellOf(p.xy)], 1u);
+    B[dst] = p;
+    TB[dst] = TA[i];
+    return;
+  }
+  let j = i - P.n;
+  if (j >= G.info.z) { return; }
+  let info = TA[P.n + j];
+  if ((info & 15u) == ${EMPTY}u) { return; }
+  let p = A[P.n + j];
+  let dst = atomicAdd(&counts[${EOFF}u + cellOf(p.xy)], 1u);
+  B[P.n + dst] = p;
+  TB[P.n + dst] = info;
 }
 
 fn curve(rn: f32, a: f32) -> f32 {
@@ -113,8 +159,6 @@ fn pcg(v: u32) -> u32 {
 }
 fn unit(h: u32) -> f32 { return f32(h >> 8u) / 16777216.0; }
 
-fn wrapd(d: vec2f) -> vec2f { return d - round(d); }
-
 /** A fresh position for a particle that was eaten or destroyed: random, but never in view of the ship. */
 fn respawn(i: u32) -> vec2f {
   let h = pcg(G.info.x ^ pcg(atomicLoad(&C[${C_TICK}u]) * 1664525u + i));
@@ -124,6 +168,66 @@ fn respawn(i: u32) -> vec2f {
 }
 
 fn react(t: u32) -> f32 { return G.react[t / 4u][t % 4u]; }
+
+fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
+  let g = i32(P.g);
+  return u32(((c0.x + ox + g) % g) * g + (c0.y + oy + g) % g);
+}
+
+/** Flyers: classic boids (separation, alignment, cohesion) among themselves, steering round plants and away from the ship. */
+@compute @workgroup_size(64) fn flock(@builtin(global_invocation_id) id: vec3u) {
+  let j = G.info.w + id.x;
+  if (j >= G.info.z) { return; }
+  let me = A[P.n + j];
+  if ((TA[P.n + j] & 15u) == ${EMPTY}u) { return; }
+  let sight = G.flock[0].x * P.r;
+  let personal = G.flock[0].y * P.r;
+  let c0 = vec2i(cellXY(me.xy));
+  var lo = -1;
+  var hi = 1;
+  if (P.g < 3u) { lo = 0; hi = i32(P.g) - 1; }
+  var sep = vec2f(0.0);
+  var avgV = vec2f(0.0);
+  var centre = vec2f(0.0);
+  var mates = 0.0;
+  var avoid = vec2f(0.0);
+  for (var ox = lo; ox <= hi; ox++) {
+    for (var oy = lo; oy <= hi; oy++) {
+      let c = cellRange(c0, ox, oy);
+      let e = starts[${EOFF}u + c + 1u];
+      for (var s = starts[${EOFF}u + c]; s < e; s++) {
+        let o = B[P.n + s];
+        let info = TB[P.n + s];
+        if ((info >> 8u) == j) { continue; }
+        let d = wrapd(o.xy - me.xy);
+        let dist = length(d);
+        if (dist <= 0.0 || dist > sight) { continue; }
+        if ((info & ${FLYER_BIT}u) != 0u) {
+          avgV += o.zw; centre += d; mates += 1.0;
+          if (dist < personal) { sep -= d / (dist * dist) * personal; }
+        } else if (dist < personal * 1.5) {
+          avoid -= d / (dist * dist) * personal;
+        }
+      }
+    }
+  }
+  var acc = sep * G.flock[1].z + avoid * G.flock[1].w;
+  if (mates > 0.0) {
+    acc += (avgV / mates - me.zw) * G.flock[1].x / P.r * 0.02;
+    acc += (centre / mates) * G.flock[1].y / P.r * 0.5;
+  }
+  let toShip = wrapd(G.ship.xy - me.xy);
+  let ds = length(toShip);
+  if (G.misc.w > 0.5 && ds < G.ship.z && ds > 0.0) { acc -= toShip / ds * G.flock[2].x * (1.0 - ds / G.ship.z); }
+  var v = me.zw + acc * P.r * P.dt * 20.0;
+  let sp = length(v);
+  let maxS = G.flock[0].z;
+  let minS = G.flock[0].w;
+  if (sp > maxS) { v = v / sp * maxS; } else if (sp < minS && sp > 0.0) { v = v / sp * minS; } else if (sp == 0.0) { v = vec2f(minS, 0.0); }
+  var x = me.xy + v * P.dt;
+  x = x - floor(x);
+  A[P.n + j] = vec4f(x, v);
+}
 
 @compute @workgroup_size(256) fn forces(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -137,10 +241,10 @@ fn react(t: u32) -> f32 { return G.react[t / 4u][t % 4u]; }
   var hi = 1;
   if (g < 3) { lo = 0; hi = g - 1; }
   var f = vec2f(0.0);
+  let touch = P.r * 0.5;
   for (var ox = lo; ox <= hi; ox++) {
-    let gx = (c0.x + ox + g) % g;
     for (var oy = lo; oy <= hi; oy++) {
-      let c = u32(gx * g + (c0.y + oy + g) % g);
+      let c = cellRange(c0, ox, oy);
       let e = starts[c + 1u];
       for (var s = starts[c]; s < e; s++) {
         if (s == i) { continue; }
@@ -148,6 +252,25 @@ fn react(t: u32) -> f32 { return G.react[t / 4u][t % 4u]; }
         let dist = length(d);
         if (dist > 0.0 && dist < P.r) {
           f += d / dist * curve(dist / P.r, M[row + TB[s]]);
+        }
+      }
+      // Plants and flyers push and pull like particles of their own colours, and plants count who touches them.
+      let ee = starts[${EOFF}u + c + 1u];
+      for (var s = starts[${EOFF}u + c]; s < ee; s++) {
+        let info = TB[P.n + s];
+        let d = wrapd(B[P.n + s].xy - pi.xy);
+        let dist = length(d);
+        if (dist > 0.0 && dist < P.r) {
+          let fe = d / dist * curve(dist / P.r, M[row + (info & 15u)]);
+          f += fe;
+          if ((info & ${FLYER_BIT}u) == 0u) {
+            let slot = info >> 8u;
+            if (dist < touch && ((info >> 5u) & 7u) == ti) { atomicAdd(&C[${C_TOUCH}u + slot], 1u); }
+            // Equal and opposite: the plant vertex is pushed back (the CPU moves it, unless it is anchored).
+            let back = -fe * (P.r * P.force * P.dt) * ${PUSH_SCALE.toFixed(1)};
+            atomicAdd(&C[${C_PUSH}u + 2u * slot], bitcast<u32>(i32(back.x)));
+            atomicAdd(&C[${C_PUSH}u + 2u * slot + 1u], bitcast<u32>(i32(back.y)));
+          }
         }
       }
     }
@@ -202,26 +325,31 @@ fn react(t: u32) -> f32 { return G.react[t / 4u][t % 4u]; }
 `;
 
 const RENDER = /* wgsl */ `
-struct View { centre: vec2f, scale: vec2f, size: vec2f, pad: vec2f, tiles: vec4u, palette: array<vec4f, 8> };
+// range = (first index, count) of the slice of the state buffer to draw.
+struct View { centre: vec2f, scale: vec2f, size: vec2f, range: vec2u, tiles: vec4u, palette: array<vec4f, 8> };
 @group(0) @binding(0) var<uniform> V: View;
 @group(0) @binding(1) var<storage, read> A: array<vec4f>;
 @group(0) @binding(2) var<storage, read> TA: array<u32>;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) col: vec3f, @location(2) glow: f32 };
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> VO {
   var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
-  let n = arrayLength(&TA);
-  let i = inst % n;
+  let n = V.range.y;
+  let i = V.range.x + inst % n;
   let copy = inst / n;
   let tile = vec2f(f32(copy % V.tiles.z) - f32(V.tiles.x), f32(copy / V.tiles.z) - f32(V.tiles.y));
-  let t = TA[i];
-  // Hazards, food and ammo get a soft halo so they read at a glance; wildlife stays plain.
+  let info = TA[i];
+  let t = info & 15u;
+  var o: VO;
+  if (t == ${EMPTY}u) { o.pos = vec4f(2.0, 2.0, 0.0, 1.0); return o; }
+  // Hazards, food and ammo get a soft halo so they read at a glance; flyers are drawn larger.
   var glow = 0.0;
   if (t <= 2u) { glow = 1.0; }
+  var grow = 1.0;
+  if ((info & ${FLYER_BIT}u) != 0u && i >= arrayLength(&TA) - ${MAX_EXTRA}u) { grow = 1.6; }
   let c = corners[vi] * (1.0 + glow);
   var d = A[i].xy - V.centre;
   d = d - round(d) + tile;
-  let ndc = d * V.scale * vec2f(1.0, -1.0) + c * V.size;
-  var o: VO;
+  let ndc = d * V.scale * vec2f(1.0, -1.0) + c * V.size * grow;
   o.pos = vec4f(ndc, 0.0, 1.0);
   o.uv = c;
   o.col = V.palette[t % 8u].rgb;
@@ -240,16 +368,20 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 
 export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
-/** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something. */
-export interface Counters { bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[] }
+/** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
+export interface Counters { bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
-export interface StageTimes { binning: number; forces: number; render: number }
+export interface StageTimes { binning: number; flock: number; forces: number; render: number }
 
-const STAGES = 3;
+const STAGES = 4;
+const VIEW_BYTES = 48 + 8 * 16;
 
 export class GameGpu {
   n = 0;
+  /** Extras in use: plant slots, then flyers. */
+  extras = 0;
+  flyers = 0;
   /** When on, the first step of each batch and the drawing are timed with timestamp queries (where supported). */
   profiling = false;
   readonly canTime: boolean;
@@ -270,15 +402,16 @@ export class GameGpu {
   private game: GPUBuffer;
   private counters: GPUBuffer;
   private viewBuf: GPUBuffer;
+  private viewExtra: GPUBuffer;
   private layout: GPUBindGroupLayout;
-  private pipes: Record<'clear' | 'count' | 'scan' | 'scatter' | 'forces', GPUComputePipeline>;
+  private pipes: Record<'clear' | 'count' | 'scan' | 'escan' | 'scatter' | 'flock' | 'forces', GPUComputePipeline>;
   private render: GPURenderPipeline;
   private bind!: GPUBindGroup;
   private renderBind!: GPUBindGroup;
+  private renderBindExtra!: GPUBindGroup;
   private ctx: GPUCanvasContext;
   private format: GPUTextureFormat;
   private cells = 1;
-  private k = 1;
   private reading = false;
   private staging: GPUBuffer;
 
@@ -291,14 +424,15 @@ export class GameGpu {
 
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
-    this.counts = device.createBuffer({ size: (MAX_CELLS + 1) * 4, usage: S });
-    this.starts = device.createBuffer({ size: (MAX_CELLS + 1) * 4, usage: S });
-    this.matrix = device.createBuffer({ size: MAX_COLOURS * MAX_COLOURS * 4, usage: S });
+    this.counts = device.createBuffer({ size: 2 * (MAX_CELLS + 1) * 4, usage: S });
+    this.starts = device.createBuffer({ size: 2 * (MAX_CELLS + 1) * 4, usage: S });
+    this.matrix = device.createBuffer({ size: K_ALL * K_ALL * 4, usage: S });
     this.params = device.createBuffer({ size: 48, usage: U });
-    this.game = device.createBuffer({ size: 16 * 5 + 16 * MAX_BULLETS, usage: U });
+    this.game = device.createBuffer({ size: 16 * 8 + 16 * MAX_BULLETS, usage: U });
     this.counters = device.createBuffer({ size: COUNTERS * 4, usage: S });
     this.staging = device.createBuffer({ size: COUNTERS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    this.viewBuf = device.createBuffer({ size: 48 + 8 * 16, usage: U });
+    this.viewBuf = device.createBuffer({ size: VIEW_BYTES, usage: U });
+    this.viewExtra = device.createBuffer({ size: VIEW_BYTES, usage: U });
     this.canTime = device.features.has('timestamp-query');
     if (this.canTime) {
       this.query = device.createQuerySet({ type: 'timestamp', count: STAGES * 2 });
@@ -313,7 +447,7 @@ export class GameGpu {
     const module = device.createShaderModule({ code: COMPUTE });
     const pl = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     const mk = (entryPoint: string) => device.createComputePipeline({ layout: pl, compute: { module, entryPoint } });
-    this.pipes = { clear: mk('clear'), count: mk('count'), scan: mk('scan'), scatter: mk('scatter'), forces: mk('forces') };
+    this.pipes = { clear: mk('clear'), count: mk('count'), scan: mk('scan'), escan: mk('escan'), scatter: mk('scatter'), flock: mk('flock'), forces: mk('forces') };
 
     const rmod = device.createShaderModule({ code: RENDER });
     this.render = device.createRenderPipeline({
@@ -327,83 +461,115 @@ export class GameGpu {
     });
   }
 
-  /** Uploads a new world: its starting particles and its fixed parameters. Resets the event counters. */
+  /** Uploads a new world: its starting particles and its fixed parameters. Resets the event counters and clears the extras. */
   load(p: Particles, w: WorldSpec): void {
     const n = p.x.length;
     const d = this.device;
+    const total = n + MAX_EXTRA;
     if (n !== this.n || !this.A) {
       for (const b of [this.A, this.TA, this.B, this.TB]) b?.destroy();
       const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-      this.A = d.createBuffer({ size: n * 16, usage: S });
-      this.TA = d.createBuffer({ size: n * 4, usage: S });
-      this.B = d.createBuffer({ size: n * 16, usage: S });
-      this.TB = d.createBuffer({ size: n * 4, usage: S });
+      this.A = d.createBuffer({ size: total * 16, usage: S });
+      this.TA = d.createBuffer({ size: total * 4, usage: S });
+      this.B = d.createBuffer({ size: total * 16, usage: S });
+      this.TB = d.createBuffer({ size: total * 4, usage: S });
       this.n = n;
       this.bind = d.createBindGroup({
         layout: this.layout,
         entries: [this.params, this.A, this.TA, this.B, this.TB, this.counts, this.starts, this.matrix, this.counters, this.game].map((buffer, binding) => ({ binding, resource: { buffer } })),
       });
-      this.renderBind = d.createBindGroup({
+      const rb = (view: GPUBuffer) => d.createBindGroup({
         layout: this.render.getBindGroupLayout(0),
-        entries: [this.viewBuf, this.A, this.TA].map((buffer, binding) => ({ binding, resource: { buffer } })),
+        entries: [view, this.A, this.TA].map((buffer, binding) => ({ binding, resource: { buffer } })),
       });
+      this.renderBind = rb(this.viewBuf);
+      this.renderBindExtra = rb(this.viewExtra);
     }
-    const a = new Float32Array(n * 4);
+    const a = new Float32Array(total * 4);
     for (let i = 0; i < n; i++) { a[i * 4] = p.x[i]; a[i * 4 + 1] = p.y[i]; }
     d.queue.writeBuffer(this.A, 0, a);
-    d.queue.writeBuffer(this.TA, 0, Uint32Array.from(p.type));
+    const t = new Uint32Array(total).fill(EMPTY);
+    t.set(p.type);
+    d.queue.writeBuffer(this.TA, 0, t);
     d.queue.writeBuffer(this.counters, 0, new Uint32Array(COUNTERS));
+    this.extras = 0;
+    this.flyers = 0;
 
     const g = Math.min(MAX_GRID, gridSize(w.r));
     this.cells = g * g;
-    this.k = w.k;
     const buf = new ArrayBuffer(48);
     const u = new Uint32Array(buf), f = new Float32Array(buf);
-    u[0] = n; u[1] = w.k; u[2] = g; u[3] = this.cells;
+    u[0] = n; u[1] = K_ALL; u[2] = g; u[3] = this.cells;
     f[4] = w.r; f[5] = w.beta; f[6] = w.force; f[7] = frictionFactor(w.friction); f[8] = DT;
     d.queue.writeBuffer(this.params, 0, buf);
   }
 
+  /** Writes plant vertices into static slots [from, from + xs.length): positions and packed info words. */
+  setStatics(from: number, xs: ArrayLike<number>, ys: ArrayLike<number>, info: Uint32Array<ArrayBuffer> | null): void {
+    const m = xs.length;
+    if (!m) return;
+    const a = new Float32Array(m * 4);
+    for (let i = 0; i < m; i++) { a[i * 4] = xs[i]; a[i * 4 + 1] = ys[i]; }
+    this.device.queue.writeBuffer(this.A, (this.n + from) * 16, a);
+    if (info) this.device.queue.writeBuffer(this.TA, (this.n + from) * 4, info);
+  }
+
+  /** Places the flyers (once per map); after this only the flocking kernel moves them. */
+  setFlyers(xs: number[], ys: number[], vxs: number[], vys: number[]): void {
+    const m = Math.min(MAX_FLYERS, xs.length);
+    const a = new Float32Array(m * 4), t = new Uint32Array(m);
+    for (let i = 0; i < m; i++) { a.set([xs[i], ys[i], vxs[i], vys[i]], i * 4); t[i] = packExtra(FLYER, true, 0, MAX_STATIC + i); }
+    this.device.queue.writeBuffer(this.A, (this.n + MAX_STATIC) * 16, a);
+    this.device.queue.writeBuffer(this.TA, (this.n + MAX_STATIC) * 4, t);
+    this.flyers = m;
+    this.extras = MAX_STATIC + m;
+  }
+
   /** Per-frame inputs: the current matrix and ship reactions, the ship and the bullets. */
   setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number): void {
-    const m = new Float32Array(MAX_COLOURS * MAX_COLOURS);
-    m.set(matrix.slice(0, this.k * this.k));
+    const m = new Float32Array(K_ALL * K_ALL);
+    m.set(matrix.slice(0, K_ALL * K_ALL));
     this.device.queue.writeBuffer(this.matrix, 0, m);
-    const buf = new ArrayBuffer(16 * 5 + 16 * MAX_BULLETS);
+    const buf = new ArrayBuffer(16 * 8 + 16 * MAX_BULLETS);
     const f = new Float32Array(buf), u = new Uint32Array(buf);
     f.set([sx, sy, SHIP.reach * w.r, SHIP.radius, SHIP.pull, SHIP.bulletRadius, exclusion, alive ? 1 : 0]);
-    u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length);
+    u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length); u[10] = this.extras; u[11] = MAX_STATIC;
     f.set(ship.slice(0, 8), 12);
-    bullets.slice(0, MAX_BULLETS).forEach((b, i) => { f.set([b.x, b.y, b.slot], 20 + i * 4); u[23 + i * 4] = b.uid >>> 0; });
+    f.set([FLOCK.sight, FLOCK.personal, FLOCK.maxSpeed, FLOCK.minSpeed, FLOCK.align, FLOCK.cohere, FLOCK.separate, FLOCK.avoid, FLOCK.flee, 0, 0, 0], 20);
+    bullets.slice(0, MAX_BULLETS).forEach((b, i) => { f.set([b.x, b.y, b.slot], 32 + i * 4); u[35 + i * 4] = b.uid >>> 0; });
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
 
   step(count: number): void {
     if (!this.n || count <= 0) return;
     const enc = this.device.createCommandEncoder();
-    const wgN = Math.ceil(this.n / 256), wgC = Math.ceil(this.cells / 256);
+    const wgAll = Math.ceil((this.n + this.extras) / 256), wgN = Math.ceil(this.n / 256), wgC = Math.ceil(this.cells / 256);
+    const wgF = Math.ceil(this.flyers / 64);
     const timed = this.profiling && !!this.query && !this.queryReading;
     const binning = (pass: GPUComputePassEncoder) => {
       pass.setPipeline(this.pipes.clear); pass.dispatchWorkgroups(wgC);
-      pass.setPipeline(this.pipes.count); pass.dispatchWorkgroups(wgN);
+      pass.setPipeline(this.pipes.count); pass.dispatchWorkgroups(wgAll);
       pass.setPipeline(this.pipes.scan); pass.dispatchWorkgroups(1);
-      pass.setPipeline(this.pipes.scatter); pass.dispatchWorkgroups(wgN);
+      pass.setPipeline(this.pipes.escan); pass.dispatchWorkgroups(1);
+      pass.setPipeline(this.pipes.scatter); pass.dispatchWorkgroups(wgAll);
     };
+    const flock = (pass: GPUComputePassEncoder) => { if (wgF) { pass.setPipeline(this.pipes.flock); pass.dispatchWorkgroups(wgF); } };
     const forces = (pass: GPUComputePassEncoder) => { pass.setPipeline(this.pipes.forces); pass.dispatchWorkgroups(wgN); };
     let from = 0;
     if (timed) {
-      // The first step runs as two separately timed passes; the rest of the batch as usual.
-      const a = enc.beginComputePass({ timestampWrites: { querySet: this.query!, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
-      a.setBindGroup(0, this.bind); binning(a); a.end();
-      const b = enc.beginComputePass({ timestampWrites: { querySet: this.query!, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 } });
-      b.setBindGroup(0, this.bind); forces(b); b.end();
+      // The first step runs as separately timed passes; the rest of the batch as usual.
+      const stage = (k: number, fn: (p: GPUComputePassEncoder) => void) => {
+        const p = enc.beginComputePass({ timestampWrites: { querySet: this.query!, beginningOfPassWriteIndex: 2 * k, endOfPassWriteIndex: 2 * k + 1 } });
+        p.setBindGroup(0, this.bind); fn(p); p.end();
+      };
+      stage(0, binning); stage(1, flock); stage(2, forces);
       this.queryPending = true;
       from = 1;
     }
     if (from < count) {
       const pass = enc.beginComputePass();
       pass.setBindGroup(0, this.bind);
-      for (let s = from; s < count; s++) { binning(pass); forces(pass); }
+      for (let s = from; s < count; s++) { binning(pass); flock(pass); forces(pass); }
       pass.end();
     }
     this.device.queue.submit([enc.finish()]);
@@ -422,12 +588,11 @@ export class GameGpu {
         const t = new BigInt64Array(read.getMappedRange().slice(0));
         read.unmap();
         const ms = (i: number) => Math.max(0, Number(t[i * 2 + 1] - t[i * 2])) / 1e6;
-        this.lastTimes = { binning: ms(0), forces: ms(1), render: ms(2) };
+        this.lastTimes = { binning: ms(0), flock: ms(1), forces: ms(2), render: ms(3) };
       }).catch(() => { /* device lost or page closed */ }).finally(() => { this.queryReading = false; });
     };
   }
 
-  /** Average grid cell occupancy, for estimating how many particle pairs the force pass checks. */
   get gridCells(): number { return this.cells; }
 
   /** The running totals of game events, or null while the previous read is still in flight. */
@@ -441,7 +606,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)) };
+      return { bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC) };
     } catch {
       return null;
     } finally {
@@ -449,28 +614,40 @@ export class GameGpu {
     }
   }
 
+  private writeView(buf: GPUBuffer, v: Camera, w: number, hgt: number, first: number, count: number, dot: number): number {
+    const dpr = window.devicePixelRatio || 1;
+    const base = Math.min(w, hgt) * v.zoom;
+    const [tx, ty] = tileCounts(w, hgt, base);
+    const ab = new ArrayBuffer(VIEW_BYTES);
+    const data = new Float32Array(ab);
+    data.set([v.cx, v.cy, (2 * base) / w, (2 * base) / hgt, (2 * dot * dpr) / w, (2 * dot * dpr) / hgt]);
+    new Uint32Array(ab, 24, 2).set([first, count]);
+    new Uint32Array(ab, 32, 4).set([tx, ty, 2 * tx + 1, 0]);
+    PALETTE.forEach((c, i) => data.set([c[0] / 255, c[1] / 255, c[2] / 255, 1], 12 + i * 4));
+    this.device.queue.writeBuffer(buf, 0, ab);
+    return (2 * tx + 1) * (2 * ty + 1);
+  }
+
   draw(v: Camera, background: [number, number, number]): void {
     const dpr = window.devicePixelRatio || 1;
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== hgt) { this.canvas.width = w; this.canvas.height = hgt; }
-    const base = Math.min(w, hgt) * v.zoom;
-    const [tx, ty] = tileCounts(w, hgt, base);
-    const buf = new ArrayBuffer(48 + 8 * 16);
-    const data = new Float32Array(buf);
-    data.set([v.cx, v.cy, (2 * base) / w, (2 * base) / hgt, (2 * v.dot * dpr) / w, (2 * v.dot * dpr) / hgt, 0, 0]);
-    new Uint32Array(buf, 32, 4).set([tx, ty, 2 * tx + 1, 0]);
-    PALETTE.forEach((c, i) => data.set([c[0] / 255, c[1] / 255, c[2] / 255, 1], 12 + i * 4));
-    this.device.queue.writeBuffer(this.viewBuf, 0, buf);
+    const copies = this.writeView(this.viewBuf, v, w, hgt, 0, this.n, v.dot);
+    if (this.extras) this.writeView(this.viewExtra, v, w, hgt, this.n, this.extras, v.dot * 1.15);
     const enc = this.device.createCommandEncoder();
     const timed = this.queryPending && !this.queryReading && !!this.query;
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: background[0], g: background[1], b: background[2], a: 1 } }],
-      ...(timed ? { timestampWrites: { querySet: this.query!, beginningOfPassWriteIndex: 4, endOfPassWriteIndex: 5 } } : {}),
+      ...(timed ? { timestampWrites: { querySet: this.query!, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {}),
     });
     if (this.n) {
       pass.setPipeline(this.render);
       pass.setBindGroup(0, this.renderBind);
-      pass.draw(6, this.n * (2 * tx + 1) * (2 * ty + 1));
+      pass.draw(6, this.n * copies);
+      if (this.extras) {
+        pass.setBindGroup(0, this.renderBindExtra);
+        pass.draw(6, this.extras * copies);
+      }
     }
     pass.end();
     const after = timed ? this.collectTimes(enc) : null;
@@ -485,8 +662,11 @@ export class GameGpu {
     return performance.now() - t0;
   }
 
+  /** Makes the extras active up to the end of the plant slots even before flyers are placed. */
+  useStatics(): void { if (this.extras < MAX_STATIC) this.extras = MAX_STATIC; }
+
   destroy(): void {
-    for (const b of [this.A, this.TA, this.B, this.TB, this.counts, this.starts, this.matrix, this.params, this.game, this.counters, this.staging, this.viewBuf, this.queryResolve, this.queryRead]) b?.destroy();
+    for (const b of [this.A, this.TA, this.B, this.TB, this.counts, this.starts, this.matrix, this.params, this.game, this.counters, this.staging, this.viewBuf, this.viewExtra, this.queryResolve, this.queryRead]) b?.destroy();
     this.query?.destroy();
   }
 }

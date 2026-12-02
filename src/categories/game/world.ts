@@ -16,7 +16,12 @@ export const HAZARD = 0;
 export const AMMO = 1;
 export const FOOD = 2;
 export const K = 5;
-export const ROLE_NAMES = ['Hazard', 'Ammo', 'Food', 'Wildlife', 'Wildlife'];
+/** Flyers (boids) and plant wood have colours of their own, which only ever cause forces. */
+export const FLYER = 5;
+export const WOOD = 6;
+/** Width of the attraction matrix on the GPU: the five particle colours plus flyers and wood. */
+export const K_ALL = 7;
+export const ROLE_NAMES = ['Hazard', 'Ammo', 'Food', 'Wildlife', 'Wildlife', 'Flyer', 'Plant'];
 
 /** Simulation ticks per second of play. One tick is one Particle Life step. */
 export const TICKS_PER_SECOND = 90;
@@ -36,6 +41,9 @@ export interface WorldSpec {
   /** k×k matrices, row-major: matrix[i*k + j] is how colour i reacts to colour j. */
   calm: number[];
   storm: number[];
+  /** How each particle colour reacts to flyers and to plant wood: k rows × [flyer, wood]. */
+  extraCalm: number[];
+  extraStorm: number[];
   /** How each colour reacts to the ship (positive: drawn to it). */
   shipCalm: number[];
   shipStorm: number[];
@@ -71,13 +79,24 @@ export function makeWorld(seed: number): WorldSpec {
   const shipCalm = [round2(u(-0.7, -0.2)), round2(u(0, 0.15)), round2(u(-0.35, 0)), round2(u(-0.3, 0.3)), round2(u(-0.3, 0.3))];
   const shipStorm = [round2(u(0.75, 1)), round2(u(-0.1, 0.1)), round2(u(-0.7, -0.35)), round2(u(-0.5, 0.5)), round2(u(-0.5, 0.5))];
 
+  // Reactions to flyers and wood. Wood is mostly something to cling to or keep away from; flyers stir things up.
+  // (A separate random stream, so adding these kept every earlier map's matrices and seasons unchanged.)
+  const r2 = rng((seed ^ 0x9a7d3) >>> 0);
+  const u2 = (lo: number, hi: number) => lo + (hi - lo) * r2();
+  const extraCalm: number[] = [], extraStorm: number[] = [];
+  for (let i = 0; i < k; i++) {
+    extraCalm.push(round2(u2(-0.6, 0.8)), round2(u2(-0.3, 0.7)));
+    extraStorm.push(round2(u2(-0.9, 0.9)), round2(u2(-0.5, 0.5)));
+  }
+  extraStorm[FOOD * 2 + 1] = round2(u2(0.4, 0.8)); // in storms food shelters in the plants
+
   const wobble = Array.from({ length: k * k }, () => ({ amp: round2(u(0.04, 0.16)), period: Math.round(u(1800, 7200)), phase: u(0, Math.PI * 2) }));
 
   const p1 = Math.round(u(100, 160) * TICKS_PER_SECOND);
   const season = { p1, p2: Math.round(p1 * u(0.31, 0.47)), ph1: u(0, Math.PI * 2), ph2: u(0, Math.PI * 2), mix: round2(u(0.2, 0.4)), bias: round2(u(-0.1, 0.1)) };
 
   const n = N_PARTICLES;
-  return { seed, k, n, r: radiusFor(n, 24), friction: 0.05, force: 10, beta: 0.3, calm, storm, shipCalm, shipStorm, wobble, season };
+  return { seed, k, n, r: radiusFor(n, 24), friction: 0.05, force: 10, beta: 0.3, calm, storm, extraCalm, extraStorm, shipCalm, shipStorm, wobble, season };
 }
 
 /** Danger level in [0, 1] at a given tick: 0 is the calmest weather, 1 a full storm. */
@@ -89,15 +108,21 @@ export function danger(w: WorldSpec, tick: number): number {
   return x * x * (3 - 2 * x);
 }
 
-/** The attraction matrix and the ship reactions in force at a tick. */
+/**
+ * The forces in effect at a tick: a K_ALL×K_ALL matrix (rows for particle colours only; flyers and
+ * wood feel nothing from it) and how each colour reacts to the ship.
+ */
 export function forcesAt(w: WorldSpec, tick: number, out?: { matrix: number[]; ship: number[] }): { matrix: number[]; ship: number[] } {
   const d = danger(w, tick);
-  const o = out ?? { matrix: new Array(w.k * w.k).fill(0), ship: new Array(w.k).fill(0) };
-  for (let e = 0; e < w.k * w.k; e++) {
-    const wb = w.wobble[e];
-    o.matrix[e] = clamp(w.calm[e] + (w.storm[e] - w.calm[e]) * d + wb.amp * Math.sin((2 * Math.PI * tick) / wb.period + wb.phase), -1, 1);
+  const o = out ?? { matrix: new Array(K_ALL * K_ALL).fill(0), ship: new Array(w.k).fill(0) };
+  for (let i = 0; i < w.k; i++) {
+    for (let j = 0; j < w.k; j++) {
+      const e = i * w.k + j, wb = w.wobble[e];
+      o.matrix[i * K_ALL + j] = clamp(w.calm[e] + (w.storm[e] - w.calm[e]) * d + wb.amp * Math.sin((2 * Math.PI * tick) / wb.period + wb.phase), -1, 1);
+    }
+    for (let x = 0; x < 2; x++) o.matrix[i * K_ALL + w.k + x] = w.extraCalm[i * 2 + x] + (w.extraStorm[i * 2 + x] - w.extraCalm[i * 2 + x]) * d;
+    o.ship[i] = w.shipCalm[i] + (w.shipStorm[i] - w.shipCalm[i]) * d;
   }
-  for (let i = 0; i < w.k; i++) o.ship[i] = w.shipCalm[i] + (w.shipStorm[i] - w.shipCalm[i]) * d;
   return o;
 }
 
