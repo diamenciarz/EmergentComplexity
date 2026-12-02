@@ -286,3 +286,18 @@ input.wide { width: 100%; font-family: var(--mono); }
 .widget > .btn { align-self: flex-start; }
 .update-banner { position: fixed; right: 16px; bottom: 16px; z-index: 20; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; max-width: 520px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); }
 .update-banner .notes { flex-basis: 100%; font-size: 12px; }
+/* ---------- arity pictures */
+.arity-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.arity-fig { margin: 0; flex: 1 1 170px; max-width: 250px; display: flex; flex-direction: column; gap: 4px; }
+.arity-fig figcaption { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+.arity-svg { width: 100%; height: auto; background: var(--canvas-bg); border-radius: 6px; }
+.arity-vertex { fill: var(--ink); }
+.arity-label { fill: var(--muted); font: 11px var(--font); }
+.arity-slot { font: 700 10px var(--font); }
+.arity-badge { fill: var(--surface); stroke-width: 1.2; }
+.arity-hub { stroke: var(--surface); stroke-width: 1.5; }
+.arity-ladder { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.arity-rung { display: flex; flex-direction: column; gap: 6px; }
+.arity-cap { font-size: 12.5px; color: var(--muted); }
+.arity-words { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+.arity-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }

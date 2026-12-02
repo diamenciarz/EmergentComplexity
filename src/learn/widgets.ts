@@ -187,7 +187,8 @@ export function signatureLab(start = '{{x,y},{x,z}} -> {{x,z},{x,w},{y,w},{z,w}}
           h('li', {}, fresh.length ? `Creates ${fresh.length} fresh vertex${fresh.length > 1 ? 'es' : ''} per event (${fresh.join(', ')}).` : 'Creates no new vertices, so it can only rewire existing ones.'),
           lost.length ? h('li', {}, `Drops ${lost.join(', ')} from the rewritten edges (it may survive in other edges).`) : '',
           h('li', {}, md(`Starting state that always matches: \`${formatEdges(r.lhs.map((e) => e.map(() => 0)))}\``))),
-        h('a', { class: 'btn', href: href('hypergraph', { rule: input.value.trim(), init: formatEdges(r.lhs.map((e) => e.map(() => 0))), t: 10 }) }, 'Run it'));
+        h('a', { class: 'btn', href: href('hypergraph', { rule: input.value.trim(), init: formatEdges(r.lhs.map((e) => e.map(() => 0))), t: 10 }) }, 'Run it'),
+        h('p', { class: 'muted' }, md('Not sure what arity means, or how one edge can hold three vertices? See [Arity, with pictures](#/learn/arity).')));
     } catch (e) {
       out.replaceChildren(h('div', { class: 'error' }, (e as Error).message));
     }

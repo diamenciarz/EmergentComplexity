@@ -1,4 +1,5 @@
 import { ECA, TCA3 } from '../categories/registry';
+import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
 /**
@@ -118,7 +119,7 @@ export const TOPICS: Topic[] = [
     blocks: [
       'Cellular automata assume a fixed grid. A [[hypergraph]] rewriting system drops even that. The state is just a list of relations between abstract points, and a rule says which small pattern of relations to look for and what to replace it with.',
       { h: 'Hyperedges' },
-      'A [[hyperedge]] is an ordered list of vertices: `{3,7}` relates vertex 3 to vertex 7 (drawn as an arrow), `{3,7,9}` relates three vertices at once. The number of vertices is its [[arity]]. A state is a list of hyperedges like `{{1,2},{1,3},{2,3}}`, and the vertex numbers are only names.',
+      'A [[hyperedge]] is an ordered list of vertices: `{3,7}` relates vertex 3 to vertex 7 (drawn as an arrow), `{3,7,9}` relates three vertices at once. The number of vertices is its [[arity]] (if one edge holding three vertices sounds odd, see [How one edge can hold three vertices](#/learn/arity)). A state is a list of hyperedges like `{{1,2},{1,3},{2,3}}`, and the vertex numbers are only names.',
       { h: 'Rules' },
       'A rule has a left side and a right side written with variables: `{{x,y}} -> {{x,y},{y,z}}` means “find any binary edge; call its ends x and y; keep it and add an edge from y to a new vertex z”. Variables that appear only on the right are [[fresh-vertex|fresh vertices]]; that is how these systems grow.',
       'Matching is structural: `{{x,y},{x,z}}` matches any two edges that start at the same vertex. Different variables may land on the same vertex, so it also matches two [[self-loop|self-loops]] on one point.',
@@ -130,6 +131,54 @@ export const TOPICS: Topic[] = [
       { tryit: [
         { label: 'Watch “branching growth” step by step', href: '#/hypergraph?play=1' },
         { label: 'A rule that knits a surface (3D view)', href: '#/hypergraph?rule=%7B%7Bx%2Cy%2Cy%7D%2C%7By%2Cz%2Cu%7D%7D%20-%3E%20%7B%7Bu%2Cz%2Cz%7D%2C%7Bu%2Cx%2Cv%7D%2C%7By%2Cu%2Cv%7D%7D&init=%7B%7B0%2C0%2C0%7D%2C%7B0%2C0%2C0%7D%7D&t=600&d=3' },
+      ] },
+    ],
+  },
+  {
+    id: 'arity',
+    section: 'Hypergraphs',
+    title: 'Arity: how one edge can hold three vertices',
+    summary: 'Why an edge isn’t really a line, what a one-vertex edge is, and how to read the shaded triangles and rings in the explorer.',
+    blocks: [
+      'In school graphs an edge is a line between two dots, so an edge touching three dots sounds impossible. The trick is that a line is only a *drawing*. What an edge really is, is a **relation**: a short, ordered list of vertices that the system treats as one item. Its [[arity]] is simply the length of that list.',
+      { h: 'Think of sentences with blanks' },
+      'A relation is like a sentence with numbered blanks:',
+      { list: [
+        '**Arity 2:** “__ points to __”. Fill it with 3 and 7 and you get `{3,7}`. Two blanks, so it fits naturally on a line with an arrow.',
+        '**Arity 3:** “__ is between __ and __”, or “__ passed __ to __”. Fill it with 1, 2 and 3 and you get `{1,2,3}`. Three blanks filled at once. You can’t split it into separate pairs without losing something: “1 passed 2 to 3” is not the same as knowing “1 passed something” and “something went to 3”.',
+        '**Arity 1:** “__ is marked”. Fill it with 5 and you get `{5}`. One blank, so it says something about a single vertex.',
+      ] },
+      'Nothing in the model is geometric. A state is just a list like `{{1,2,3},{3,4},{4}}`, and rules look for patterns in that list. The drawings below are three different ways of making such a list visible.',
+      { widget: () => ternaryFigure() },
+      { note: 'The hub drawing is the most honest one. It turns the hyperedge itself into a small node (the square) and draws a numbered spoke to the vertex in each slot. Mathematicians call this the *incidence graph*. It works for every arity in exactly the same way.' },
+      { h: 'Order matters' },
+      'The list is ordered: `{1,2,3}` and `{3,2,1}` are different edges, just as “1 passed 2 to 3” differs from “3 passed 2 to 1”. That is why the explorer draws a ternary edge as a chain of arrows 1→2→3 over its shaded triangle: the shading says “these belong to one edge”, the arrows give the order. Try *Order matters* in the lab below.',
+      { widget: () => arityLadder() },
+      { h: 'Arity 1 is not just a dot' },
+      'A vertex is a name. It has no state of its own and only exists because some edge mentions it. A unary edge `{5}` is an extra *item* in the state that mentions vertex 5 and nothing else, like a sticker on it. The difference matters because rules work on edges, never on bare vertices:',
+      { list: [
+        'A rule can look for a vertex that carries a mark, and only fire there.',
+        'A rule can remove the mark, or move it to a neighbour, which makes it behave like a token or a walker.',
+        'A vertex can carry several marks, `{5},{5}`, and each can be matched separately.',
+      ] },
+      'The explorer draws a unary edge as a coloured ring around its vertex, and stacks rings when there are several.',
+      { widget: () => unaryFigure() },
+      'Here is a mark doing something. The rule `{{x},{x,y}} -> {{x,y},{y}}` says “if a marked vertex has an outgoing arrow, keep the arrow and move the mark to its end”. Start it on a path and the ring walks along:',
+      { widget: () => rewriteSteps('{{x},{x,y}} -> {{x,y},{y}}', '{{1},{1,2},{2,3},{3,4}}', 3) },
+      { h: 'Self-loops and repeated vertices' },
+      'Nothing stops a vertex from filling more than one slot. `{1,1}` is a binary edge from 1 to itself: a [[self-loop]], drawn as a little loop beside the vertex. `{1,1,2}` is a ternary edge whose first two slots are both 1. And `{0,0,0}` is a ternary edge whose three slots all hold vertex 0, so all of it collapses onto a single point.',
+      'This is why the explorer often starts from `{{0,0,0},{0,0,0}}` or `{{0,0},{0,0}}`. They are the smallest states that every rule with that shape of left side can match, because a pattern’s variables are allowed to land on the same vertex. In the hub drawing you can still see both edges and all their slots, even though there is only one vertex.',
+      'Watch the difference between `{1}` and `{1,1}`: the first is a unary edge (a ring around the vertex), the second a binary self-loop (a loop beside it). Different arity, different item, and rules treat them differently.',
+      { h: 'Try it yourself' },
+      'Type any list of edges, or pick an example, and see it drawn all three ways with a description of each edge. Colours match across the three pictures and the list.',
+      { widget: () => edgeLab() },
+      { h: 'Where arity shows up in signatures' },
+      'A rule’s [[signature]] counts edges by arity, writing the arity as a subscript. The walker rule above reads one binary and one unary edge and writes the same, so its signature is `1₂ 1₁ → 1₂ 1₁`. The surface-knitting rule `{{x,y,y},{y,z,u}} -> …` reads two ternary edges and writes three: `2₃ → 3₃`.',
+      'Arity shapes what a rule tends to build. Binary edges give ordinary directed networks: trees, rings, meshes. Ternary edges, drawn as triangles, tend to share sides and knit into surfaces. Unary edges rarely build anything themselves, but they act as markers that steer where other changes happen.',
+      { tryit: [
+        { label: 'Decode signatures in the signature lab', href: '#/learn/signatures' },
+        { label: 'Run the walker in the explorer', href: '#/hypergraph?rule=%7B%7Bx%7D%2C%7Bx%2Cy%7D%7D%20-%3E%20%7B%7Bx%2Cy%7D%2C%7By%7D%7D&init=%7B%7B1%7D%2C%7B1%2C2%7D%2C%7B2%2C3%7D%2C%7B3%2C4%7D%2C%7B4%2C5%7D%2C%7B5%2C1%7D%7D&t=10' },
+        { label: 'Browse ternary rules (2₃ → 3₃)', href: '#/hypergraph/gallery?sig=5' },
       ] },
     ],
   },
