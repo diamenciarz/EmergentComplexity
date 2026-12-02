@@ -12,6 +12,7 @@ import { mountSubstitutionExplorer, mountSubstitutionGallery } from './substitut
 import { mountMultiwayExplorer, mountMultiwayGallery } from './multiway/view';
 import { mountLodExplorer } from './lod/view';
 import { mountCcdExplorer } from './ccd/view';
+import { mountLifeExplorer, mountLifeGallery } from './life/view';
 
 export interface Category {
   id: string;
@@ -188,7 +189,15 @@ export const CATEGORIES: Category[] = [
   { id: 'marching-squares', name: 'Marching squares', blurb: 'Turning a grid of numbers into smooth outlines, the 2D cousin of marching cubes.', status: 'planned' },
   { id: 'pathfinding', name: 'Pathfinding (A*)', blurb: 'How game characters find their way: searching a graph with a guess of the distance left.', status: 'planned' },
   { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
-  { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
+  {
+    id: 'life',
+    name: 'Life-like automata',
+    blurb: 'Cells on a grid, alive or dead, each counting its live neighbours: born at some counts, surviving at others. Home of Conway’s Game of Life, its gliders and guns, and hundreds of other rules (HighLife, Day & Night, Seeds, Brian’s Brain…).',
+    space: '262,144 B/S rules (Moore) · 1,024 (von Neumann) · Generations',
+    status: 'ready',
+    learn: 'life',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountLifeGallery(root, route.query) : mountLifeExplorer(root, route.query)),
+  },
   {
     id: 'turing',
     name: 'Turing machines',

@@ -6,6 +6,7 @@ import { activationShapes, convolutionWidget, flickerDemo, growthWidget, lifeTab
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { MACHINE_TOPICS } from './machineTopics';
 import { STRING_TOPICS } from './stringTopics';
+import { LIFE_TOPICS } from './life';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
 /**
@@ -117,6 +118,7 @@ export const TOPICS: Topic[] = [
       ] },
     ],
   },
+  ...LIFE_TOPICS,
   {
     id: 'convolution',
     section: 'Cellular automata',
