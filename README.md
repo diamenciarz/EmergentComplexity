@@ -44,6 +44,10 @@ Programs are organised as a tree of families and sub-families in `src/categories
 
 Bookmarks are stored in your browser's `localStorage`; use Export to back them up or move them to another browser.
 
+### Expanding any picture
+
+Hover any visualization (a figure, plot, gallery thumbnail, lab or live demo) and a **⤢** button appears in its corner; it opens the picture in a window-filling viewer (double-click works too, and **⛶ Full screen** inside takes over the whole screen). This is automatic for every `<canvas>` and `<svg>` on a page. Live demos and SVGs keep running and stay sharp; pixel pictures stay crisp. A canvas drawn once at a small fixed size should register a full-resolution renderer with `setExpander(canvas, (w, h) => element)` from `src/ui/expand.ts`. Add `data-no-expand` to opt an element out (explorer stages are skipped automatically because they have focus mode).
+
 ### Keyboard
 
 - `F`: focus mode (the simulation fills the window; the controls shrink to a bar at the top and the playback bar at the bottom). In it, `S` opens the settings drawer, `Esc` closes the drawer and then leaves, and **Full screen** takes over the whole screen (the desktop app's window or the browser)

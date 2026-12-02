@@ -12,6 +12,7 @@ import { estimateDimension } from './dimension';
 import { getDevice } from '../../gpu/device';
 import { guideBox } from '../../learn/guide';
 import { attachFocus } from '../../ui/focus';
+import { setExpander } from '../../ui/expand';
 import { md, termLink } from '../../learn/markup';
 
 const MAX_EDGES = 6000;
@@ -400,6 +401,14 @@ function renderThumb(canvas: HTMLCanvasElement, rules: Rule[], init: Edge[], ste
   const ctx = canvas.getContext('2d')!;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   drawHypergraph(ctx, layout, last.edges, fitView(layout, w, hgt, 10), { arrows: false, vertices: last.edges.length < 150, dark: isDark() });
+  setExpander(canvas, (ew, eh) => {
+    const c = h('canvas', {});
+    c.width = ew * dpr; c.height = eh * dpr;
+    const x = c.getContext('2d')!;
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawHypergraph(x, layout, last.edges, fitView(layout, ew, eh, 24), { arrows: true, vertices: true, dark: isDark() });
+    return c;
+  });
   return `${res.generations.length - 1} gen · ${last.edges.length} edges`;
 }
 

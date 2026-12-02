@@ -63,8 +63,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let growth = 0;
 
   // ------------------------------------------------------------------ DOM
-  const canvas = h('canvas', { class: 'sp-canvas' });
-  const hud = h('canvas', { class: 'sp-hud' });
+  const canvas = h('canvas', { class: 'sp-canvas', 'data-no-expand': true });
+  const hud = h('canvas', { class: 'sp-hud', 'data-no-expand': true });
   const overlay = h('div', { class: 'sp-overlay' });
   const debugBox = h('pre', { class: 'sp-debug', hidden: true });
   const stage = h('div', { class: 'sp-stage', tabIndex: 0 }, canvas, hud, debugBox, overlay);

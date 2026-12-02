@@ -5,6 +5,7 @@ import { randomSeed, rng } from '../../lib/rng';
 import { getDevice } from '../../gpu/device';
 import { guideBox } from '../../learn/guide';
 import { attachFocus } from '../../ui/focus';
+import { setExpander } from '../../ui/expand';
 import { termLink } from '../../learn/markup';
 import { GpuParticles, tileCounts, ViewState } from './gpu';
 import {
@@ -545,6 +546,7 @@ export function runThumb(c: HTMLCanvasElement, sub: HTMLElement, k: number, matr
     const m = motionStats(sim.p.vx, sim.p.vy);
     const kind = classifyMotion(m.speed, sim.params.r);
     sub.replaceChildren(h('span', { class: `dot pl-${kind}` }), MOTION_LABEL[kind]);
+    setExpander(c, (ew, eh) => { const big = h('canvas', {}); drawParticlesCpu(big, sim, { ...view, dot: Math.max(1.5, ew / 300) }, ew, eh); return big; });
   };
   setTimeout(slice, 0);
 }
