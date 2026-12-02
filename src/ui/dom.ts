@@ -30,7 +30,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
+export function field(label: string | Node, control: HTMLElement, hint?: string): HTMLElement {
   return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control, hint ? h('small', { class: 'hint' }, hint) : null);
 }
 

@@ -24,6 +24,12 @@ Turing machines, mobile automata, substitution systems, tag systems, multiway sy
 
 Neither, intrinsically: it is just relations between points, and any picture is a layout. Its *effective* dimension shows in how many vertices lie within graph distance r of a point. If that grows like r^d, the structure behaves d-dimensionally. The explorer estimates d live from the slope of log V(r) against log r, averaged over 40 sampled centres, before finite-size saturation.
 
+### Learn
+
+The **Learn** section explains every concept the app uses, in plain language with live examples: a clickable rule builder for rule numbers, a totalistic code builder, behaviour classes with examples, a step-by-step view of hypergraph rewriting, a signature lab, and a log–log plot of ball growth for the dimension estimate. A searchable glossary backs it up, and underlined terms throughout the app link into it. Each explorer has a *What am I looking at?* box with experiments to try.
+
+Programs are organised as a tree of families and sub-families in `src/categories/registry.ts` (`TREE`); adding a new kind of program means adding a `Category` and placing its id in the tree.
+
 ### Bookmarks and replay
 
 - **★ Bookmark** saves the exact rule and initial condition (including the random seed), with a small preview.
@@ -50,7 +56,10 @@ npm run build      # static site in dist/
 
 The app is wrapped with [Tauri 2](https://tauri.app/), which uses the system WebView2 on Windows (WebGPU included).
 
-- **Download:** every push to `main` (and every pull request that touches `src-tauri/`) builds the installers in the *Desktop app* workflow. Open the run under the repository's Actions tab and download the `emergent-complexity-windows` artifact (an `.exe` installer and an `.msi`).
+- **Download:** the latest installer is on the [Releases page](https://github.com/diamenciarz/EmergentComplexity/releases/latest). Run the `.exe` (or the `.msi`).
+- **Updates:** the app checks the latest release on start-up (and from *Check for updates* in the sidebar), verifies the update's signature, installs it and restarts.
+- **Shipping an update:** bump `"version"` in `package.json` and merge to `main`. The *Desktop app* workflow notices that version has no release yet and publishes one with signed installers and `latest.json`. It needs the `TAURI_SIGNING_PRIVATE_KEY` repository secret; the matching public key is in `src-tauri/tauri.conf.json`.
+- Pull requests that touch the desktop code build installers as a workflow artifact without publishing.
 - **Build locally:** install [Rust](https://rustup.rs/) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/), then:
 
 ```bash

@@ -5,6 +5,9 @@ import { href, replaceQuery } from '../../router';
 import { randomSeed } from '../../lib/rng';
 import { Boundary, buildInit, CASpec, ecaEquivalents, Evolution, InitKind, ruleCount, ruleTable, tableSize } from './engine';
 import { evolveBatch } from './gpu';
+import { BEHAVIOUR_LABEL, classify } from './classify';
+import { Guide, guideBox } from '../../learn/guide';
+import { termLink } from '../../learn/markup';
 
 export interface CAConfig {
   id: string;
@@ -15,6 +18,9 @@ export interface CAConfig {
   defaultCode: number;
   /** Rules worth a look, shown as quick links. */
   highlights: { code: number; note: string }[];
+  guide: Guide;
+  /** Breadcrumb trail shown above the title. */
+  crumbs?: string[];
 }
 
 export const PALETTES: Record<number, [number, number, number][]> = {
@@ -118,6 +124,7 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
   const equivBox = h('div', { class: 'equiv' });
   const title = h('h2', {});
   const perf = h('div', { class: 'perf' });
+  const behaviour = h('a', { class: 'tag behaviour', href: '#/learn/classes' });
   const codeInput = numberInput(p.code, 0, max, (v) => { p.code = v; run(); });
 
   let runId = 0;
@@ -132,6 +139,10 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
     codeInput.value = String(p.code);
     title.textContent = `${cfg.totalistic ? 'Code' : 'Rule'} ${p.code}`;
     iconBox.replaceChildren(ruleIcon(cfg, p.code));
+    const b = classify(specOf(cfg, p.code));
+    behaviour.textContent = `from random: ${BEHAVIOUR_LABEL[b].toLowerCase()}`;
+    behaviour.className = `tag behaviour ${b}`;
+    behaviour.title = 'Automatic guess from a random start (click to learn about the classes)';
     if (cfg.id === 'eca') {
       const eq = ecaEquivalents(p.code);
       const link = (label: string, r: number) => h('a', { href: '#', onclick: (e: Event) => { e.preventDefault(); p.code = r; run(); } }, `${label} ${r}`);
@@ -194,8 +205,9 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
     h('button', { class: 'chip', title: x.note, onclick: () => { p.code = x.code; run(); } }, String(x.code))));
 
   const panel = h('aside', { class: 'panel' },
+    guideBox(cfg.guide),
     h('section', {},
-      h('h3', {}, cfg.totalistic ? 'Rule code' : 'Rule number'),
+      h('h3', {}, termLink(cfg.totalistic ? 'code' : 'rule-number', cfg.totalistic ? 'Rule code' : 'Rule number')),
       h('div', { class: 'row' },
         h('button', { class: 'btn icon', title: 'Previous rule ([)', onclick: () => { p.code = (p.code + max) % (max + 1); run(); } }, '◀'),
         codeInput,
@@ -203,10 +215,10 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
         h('button', { class: 'btn', title: 'Random rule', onclick: () => { p.code = Math.floor(Math.random() * (max + 1)); run(); } }, '🎲')),
       h('small', { class: 'hint' }, `0 – ${max}. Notable: `), highlights),
     h('section', {},
-      h('h3', {}, 'Initial condition'),
+      h('h3', {}, termLink('initial-condition', 'Initial condition')),
       field('Start from', initSel), patternField, randomFields,
       field('Width', widthInput, '0 = automatic'),
-      field('Boundary', boundarySel)),
+      field(termLink('boundary', 'Boundary'), boundarySel)),
     h('section', {},
       h('h3', {}, 'Evolution'),
       field('Steps', numberInput(p.steps, 1, 2000, (v) => { p.steps = v; run(); }))),
@@ -214,7 +226,7 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
 
   const stage = h('section', { class: 'stage' },
     h('div', { class: 'stage-head' },
-      h('div', {}, title, iconBox, equivBox, perf),
+      h('div', {}, cfg.crumbs ? h('div', { class: 'crumbs' }, cfg.crumbs.join(' › ')) : '', h('div', { class: 'title-row' }, title, behaviour), iconBox, equivBox, perf),
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', onclick: save }, '★ Bookmark'),
         h('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(location.href); toast('Link copied'); } }, 'Copy link'),
@@ -254,6 +266,7 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
     if (state.filter === 'classes' && cfg.id === 'eca') return all.filter((r) => ecaEquivalents(r).minimal === r);
     if (state.filter === 'quiescent') return all.filter((r) => ruleTable(specOf(cfg, r))[0] === 0);
     if (state.filter === 'symmetric' && cfg.id === 'eca') return all.filter((r) => ecaEquivalents(r).mirror === r);
+    if (state.filter === 'uniform' || state.filter === 'repetitive' || state.filter === 'irregular') return all.filter((r) => classify(specOf(cfg, r)) === state.filter);
     return all;
   };
 
@@ -277,14 +290,20 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
       const c = h('canvas', { class: 'thumb' });
       const openQ = new URLSearchParams({ code: String(code), init: state.init });
       if (state.init === 'random') openQ.set('seed', '1');
-      const card = h('a', { class: 'tile', href: href(cfg.id, openQ), title: `Open ${code}` }, c, h('span', { class: 'tile-label' }, String(code)));
-      cleanups.push(whenVisible(card, () => paintCA(c, res.evolutions[i], cfg.k)));
+      const label = h('span', { class: 'tile-label' }, String(code));
+      const card = h('a', { class: 'tile', href: href(cfg.id, openQ), title: `Open ${code}` }, c, label);
+      cleanups.push(whenVisible(card, () => {
+        paintCA(c, res.evolutions[i], cfg.k);
+        const b = classify(specOf(cfg, code));
+        label.prepend(h('i', { class: `dot ${b}`, title: BEHAVIOUR_LABEL[b] }));
+      }));
       return card;
     }));
   };
 
   const filters: [string, string][] = [['all', 'All rules'], ['quiescent', 'Blank stays blank']];
   if (cfg.id === 'eca') filters.push(['classes', 'One per symmetry class (88)'], ['symmetric', 'Left–right symmetric']);
+  filters.push(['uniform', 'Behaviour: uniform (class 1)'], ['repetitive', 'Behaviour: repetitive (class 2)'], ['irregular', 'Behaviour: irregular (class 3/4)']);
 
   const jump = h('input', { type: 'number', min: '0', max: String(max), placeholder: 'Go to…' });
   jump.addEventListener('change', () => { location.hash = href(cfg.id, { code: Math.max(0, Math.min(max, Number(jump.value) || 0)) }); });
@@ -297,6 +316,9 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
       field('Steps', numberInput(state.steps, 10, 200, (v) => { state.steps = v; render(); })),
       field('Open', jump),
       count),
+    h('p', { class: 'muted legend-line' },
+      h('i', { class: 'dot uniform' }), ' uniform ', h('i', { class: 'dot repetitive' }), ' repetitive ', h('i', { class: 'dot irregular' }), ' irregular: an automatic guess at each rule’s behaviour from a random start. ',
+      h('a', { href: '#/learn/classes' }, 'What do these mean?')),
     grid));
   void render();
   return () => { renderId++; cleanups.forEach((c) => c()); };

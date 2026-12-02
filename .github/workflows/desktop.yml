@@ -1,17 +1,26 @@
 name: Desktop app
 
-# Builds the Windows installer (NSIS .exe and .msi) with Tauri.
+# Windows installers (NSIS .exe and .msi) built with Tauri.
+# - Pull requests: build and upload the installers as a run artifact.
+# - Pushes to main: if package.json's version has no GitHub release yet, publish
+#   one (tag v<version>) with signed installers and latest.json, which installed
+#   apps poll for updates. To ship an update, bump "version" in package.json.
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
-    paths: ['src-tauri/**', '.github/workflows/desktop.yml', 'package.json']
+    paths: ['src-tauri/**', '.github/workflows/desktop.yml', 'package.json', 'src/desktop/**']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,8 +32,45 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: npm run app:build
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: echo "value=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether this version is already released
+        id: released
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if gh release view "v${{ steps.version.outputs.value }}" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and publish release
+        if: steps.released.outputs.publish == 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Emergent Complexity v__VERSION__
+          releaseBody: Download the .exe installer below (or the .msi). Installed copies update themselves from this page.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+
+      - name: Build installers
+        if: steps.released.outputs.publish != 'true'
+        run: npm run app:build
+
       - uses: actions/upload-artifact@v4
+        if: steps.released.outputs.publish != 'true'
         with:
           name: emergent-complexity-windows
           path: |
