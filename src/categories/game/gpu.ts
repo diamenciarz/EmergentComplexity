@@ -43,6 +43,9 @@ export const MAX_FLYERS = 480;
 export const EDGE_BASE = MAX_STATIC + MAX_FLYERS;
 export const MAX_EDGES = 9 * 220;
 export const MAX_EXTRA = EDGE_BASE + MAX_EDGES;
+/** Freed plant vertices waiting to become particles: each request moves one particle of its colour, from out of sight, to the vertex. */
+export const MAX_SPAWNS = 8;
+export interface SpawnRequest { x: number; y: number; colour: number; uid: number }
 export const EMPTY = 15;
 export const EDGE = 14;
 export const FLYER_BIT = 16;
@@ -61,7 +64,9 @@ const C_PUSH = C_TOUCH + MAX_STATIC;
 export const PUSH_SCALE = 1e7;
 /** Then per edge slot, how many particle-steps red particles spent pressing on it (wear). */
 const C_EDGE = C_PUSH + 2 * MAX_STATIC;
-const COUNTERS = C_EDGE + MAX_EDGES;
+/** Then per spawn request, the uid of the last request a particle answered. */
+const C_SPAWN = C_EDGE + MAX_EDGES;
+const COUNTERS = C_SPAWN + MAX_SPAWNS;
 
 /** Flocking parameters, in units of the interaction radius r and world widths per time unit. */
 export const FLOCK = { sight: 1.2, personal: 0.4, maxSpeed: 0.075, minSpeed: 0.035, align: 3, cohere: 1.1, separate: 2, avoid: 3, flee: 4, particles: 0.25 };
@@ -104,6 +109,7 @@ struct Game {
   react: array<vec4f, 2>,
   flock: array<vec4f, 3>,
   bullets: array<vec4f, ${MAX_BULLETS}>, // x, y, slot, uid (bits of a u32)
+  spawns: array<vec4f, ${MAX_SPAWNS}>,   // x, y, colour, uid (bits of a u32; 0 = none)
 };
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read_write> A: array<vec4f>;
@@ -391,6 +397,23 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
     eaten = true;
   }
 
+  // A freed plant vertex becomes a particle: one particle of its colour, out of the ship's sight,
+  // answers the request (the first to raise the request's counter to its uid) and moves there.
+  if (!eaten && length(wrapd(pi.xy - G.ship.xy)) > G.misc.z) {
+    for (var q = 0u; q < ${MAX_SPAWNS}u; q++) {
+      let req = G.spawns[q];
+      let uid = bitcast<u32>(req.w);
+      if (uid == 0u || u32(req.z) != ti) { continue; }
+      if (unit(pcg((i * 747796405u) ^ (uid * 2891336453u) ^ atomicLoad(&C[${C_TICK}u]))) > 0.02) { continue; }
+      let cur = atomicLoad(&C[${C_SPAWN}u + q]);
+      if (cur >= uid) { continue; }
+      if (atomicCompareExchangeWeak(&C[${C_SPAWN}u + q], cur, uid).exchanged) {
+        A[i] = vec4f(req.xy, 0.0, 0.0);
+        TA[i] = ti;
+        return;
+      }
+    }
+  }
   if (eaten) {
     A[i] = vec4f(respawn(i), 0.0, 0.0);
   } else {
@@ -452,7 +475,7 @@ export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
 /** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
-export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array }
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[] }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -512,7 +535,7 @@ export class GameGpu {
     this.starts = device.createBuffer({ size: 2 * (MAX_CELLS + 1) * 4, usage: S });
     this.matrix = device.createBuffer({ size: K_ALL * K_ALL * 4, usage: S });
     this.params = device.createBuffer({ size: 48, usage: U });
-    this.game = device.createBuffer({ size: 16 * 8 + 16 * MAX_BULLETS, usage: U });
+    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS), usage: U });
     this.counters = device.createBuffer({ size: COUNTERS * 4, usage: S });
     this.staging = device.createBuffer({ size: COUNTERS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.viewBuf = device.createBuffer({ size: VIEW_BYTES, usage: U });
@@ -611,17 +634,19 @@ export class GameGpu {
   }
 
   /** Per-frame inputs: the current matrix and ship reactions, the ship and the bullets. */
-  setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number): void {
+  setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number, spawns: (SpawnRequest | null)[] = []): void {
     const m = new Float32Array(K_ALL * K_ALL);
     m.set(matrix.slice(0, K_ALL * K_ALL));
     this.device.queue.writeBuffer(this.matrix, 0, m);
-    const buf = new ArrayBuffer(16 * 8 + 16 * MAX_BULLETS);
+    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS));
     const f = new Float32Array(buf), u = new Uint32Array(buf);
     f.set([sx, sy, SHIP.reach * w.r, SHIP.radius, SHIP.pull, SHIP.bulletRadius, exclusion, alive ? 1 : 0]);
     u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length); u[10] = this.extras; u[11] = MAX_STATIC;
     f.set(ship.slice(0, 8), 12);
     f.set([FLOCK.sight, FLOCK.personal, FLOCK.maxSpeed, FLOCK.minSpeed, FLOCK.align, FLOCK.cohere, FLOCK.separate, FLOCK.avoid, FLOCK.flee, FLOCK.particles, EDGE_RADIUS, IMPACT_SPEED], 20);
     bullets.slice(0, MAX_BULLETS).forEach((b, i) => { f.set([b.x, b.y, b.slot], 32 + i * 4); u[35 + i * 4] = b.uid >>> 0; });
+    const s0 = 32 + MAX_BULLETS * 4;
+    spawns.slice(0, MAX_SPAWNS).forEach((q, i) => { if (!q) return; f.set([q.x, q.y, q.colour], s0 + i * 4); u[s0 + 3 + i * 4] = q.uid >>> 0; });
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
 
@@ -695,7 +720,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES) };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
     } catch {
       return null;
     } finally {

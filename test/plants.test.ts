@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { feedPlants, grow, makeFlyers, makePlants, PLANT, pushPlant } from '../src/categories/game/plants';
-import { forcesAt, K_ALL, makeWorld, TICKS_PER_SECOND } from '../src/categories/game/world';
+import { feedPlants, grow, hitEdge, makeFlyers, makePlants, PLANT, pushPlant, releaseOrphans } from '../src/categories/game/plants';
+import { forcesAt, K_ALL, makeWorld, TICKS_PER_SECOND, WOOD } from '../src/categories/game/world';
 
 const r = 0.0234;
 
@@ -69,5 +69,24 @@ describe('flyers and extra colours', () => {
     expect(f.matrix.slice(5, 7).some((v) => v !== 0)).toBe(true);
     expect(f.matrix.slice(5 * K_ALL, 5 * K_ALL + 5).some((v) => v !== 0)).toBe(true); // flyers' own row
     expect(f.matrix.slice(6 * K_ALL).every((v) => v === 0)).toBe(true); // wood feels nothing
+  });
+});
+
+describe('freed vertices', () => {
+  it('leave the plant as particles once all their edges break, uprooted if anchored', () => {
+    const p = makePlants(5, r)[0];
+    expect(releaseOrphans(p)).toEqual([]);
+    const rootSlot = 0;
+    const rootId = p.ids[rootSlot];
+    // Break every edge touching the root.
+    for (let i = p.edges.length - 1; i >= 0; i--) if (p.edges[i].includes(rootId)) hitEdge(p, i, 1e9, 10);
+    const free = releaseOrphans(p);
+    expect(free.length).toBeGreaterThanOrEqual(1);
+    expect(p.freed[rootSlot]).toBe(true);
+    expect(p.anchored[rootSlot]).toBe(false);
+    // Wood comes out in the plant's feed colour; nothing is released twice.
+    expect(free.every((v) => v.colour !== WOOD)).toBe(true);
+    expect(free.some((v) => v.colour === p.feed)).toBe(true);
+    expect(releaseOrphans(p)).toEqual([]);
   });
 });

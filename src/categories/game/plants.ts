@@ -78,6 +78,8 @@ export interface Plant {
   colour: number[];
   /** Anchored vertices stay where they are; the springs only move the rest. The first vertex is always anchored. */
   anchored: boolean[];
+  /** Vertices that lost all their edges and left the plant as free particles; their slots stay empty. */
+  freed: boolean[];
   /** Tick each vertex appeared. */
   vborn: number[];
   /** The particle colour this plant feeds on. */
@@ -104,7 +106,7 @@ export function makePlants(seed: number, r: number, count?: number): Plant[] {
   for (let p = 0; p < n; p++) {
     const def = PLANT_RULES[Math.floor(rand() * PLANT_RULES.length)];
     const plant: Plant = {
-      id: p, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], vborn: [],
+      id: p, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], freed: [], vborn: [],
       feed: [2, 3, 4][Math.floor(rand() * 3)], root: 0, rootX: rand(), rootY: rand(), nextId: 0, rand: rng(Math.floor(rand() * 2 ** 31)), lastTouch: [], growthEvents: 0, heat: 1,
     };
     for (const e of def.init) addEdge(plant, e.slice(), 0, r);
@@ -145,6 +147,7 @@ function addVertex(p: Plant, id: number, near: number[], r: number, tick: number
   p.colour.push(s === 0 ? WOOD : roll < PLANT.fruit ? FOOD : roll < PLANT.fruit + PLANT.pod ? AMMO : WOOD);
   p.lastTouch.push(0);
   p.anchored.push(s === 0 || p.rand() < PLANT.anchorChance);
+  p.freed.push(false);
   p.vborn.push(tick);
 }
 
@@ -242,7 +245,9 @@ export function relax(p: Plant, r: number, iterations: number): void {
       }
     }
     for (let a = 0; a < n; a++) {
+      if (p.freed[a]) continue;
       for (let b = a + 1; b < n; b++) {
+        if (p.freed[b]) continue;
         const dx = wrapd(p.xs[b] - p.xs[a]), dy = wrapd(p.ys[b] - p.ys[a]);
         const d2 = dx * dx + dy * dy;
         if (d2 > 9 * L * L) continue;
@@ -254,7 +259,7 @@ export function relax(p: Plant, r: number, iterations: number): void {
     }
     let moved = 0;
     for (let a = 0; a < n; a++) {
-      if (p.anchored[a]) continue;
+      if (p.anchored[a] || p.freed[a]) continue;
       p.vx[a] = (p.vx[a] + fx[a] * L * 0.2) * 0.7;
       p.vy[a] = (p.vy[a] + fy[a] * L * 0.2) * 0.7;
       p.xs[a] = wrap(p.xs[a] + p.vx[a]); p.ys[a] = wrap(p.ys[a] + p.vy[a]);
@@ -273,6 +278,7 @@ export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: nu
   let grew = 0;
   for (const p of plants) {
     for (let s = 0; s < p.ids.length; s++) {
+      if (p.freed[s]) continue;
       const total = touches[p.id * PLANT.cap + s] ?? 0;
       // Old, well-fed or long-adrift vertices take root.
       const cut = p.cutAt.get(s);
@@ -313,7 +319,7 @@ export function makeFlyers(seed: number, count: number): { xs: number[]; ys: num
 export function pushPlant(p: Plant, dx: Float64Array, dy: Float64Array, shipX: number, shipY: number, shipR: number, dt: number): boolean {
   let moved = false;
   for (let s = 0; s < p.ids.length; s++) {
-    if (p.anchored[s]) continue;
+    if (p.anchored[s] || p.freed[s]) continue;
     let mx = dx[s] * dt * PLANT.pushGain, my = dy[s] * dt * PLANT.pushGain;
     const ox = wrapd(p.xs[s] - shipX), oy = wrapd(p.ys[s] - shipY);
     const d = Math.hypot(ox, oy), reach = shipR * PLANT.shove;
@@ -358,7 +364,25 @@ export function markCutOff(p: Plant, tick: number): void {
   for (const e of p.edges) for (let j = 0; j + 1 < e.length; j++) parent[find(p.slot.get(e[j])!)] = find(p.slot.get(e[j + 1])!);
   const rooted = new Set<number>();
   for (let s = 0; s < n; s++) if (p.anchored[s]) rooted.add(find(s));
-  for (let s = 0; s < n; s++) if (!rooted.has(find(s)) && !p.cutAt.has(s)) p.cutAt.set(s, tick);
+  for (let s = 0; s < n; s++) if (!p.freed[s] && !rooted.has(find(s)) && !p.cutAt.has(s)) p.cutAt.set(s, tick);
+}
+
+/**
+ * Vertices left with no edges leave the plant (anchored ones are uprooted) and become free particles.
+ * Fruit and pods keep their colour; wood turns into the colour the plant fed on. Returns where they are.
+ */
+export function releaseOrphans(p: Plant): { x: number; y: number; colour: number }[] {
+  const deg = new Uint16Array(p.ids.length);
+  for (const e of p.edges) for (const v of e) deg[p.slot.get(v)!]++;
+  const out: { x: number; y: number; colour: number }[] = [];
+  for (let s = 0; s < p.ids.length; s++) {
+    if (p.freed[s] || deg[s] > 0) continue;
+    p.freed[s] = true;
+    p.anchored[s] = false;
+    p.cutAt.delete(s);
+    out.push({ x: p.xs[s], y: p.ys[s], colour: p.colour[s] === WOOD ? p.feed : p.colour[s] });
+  }
+  return out;
 }
 
 /** Damages one edge directly (a bullet hit). Returns true if it broke. */
@@ -382,7 +406,7 @@ export function edgeEnds(p: Plant, i: number): [number, number, number, number] 
 /** Rough bounding circle of a plant, for skipping far-away plants in collision checks. */
 export function plantBounds(p: Plant): { x: number; y: number; r: number } {
   let r = 0;
-  for (let s = 0; s < p.ids.length; s++) r = Math.max(r, Math.hypot(wrapd(p.xs[s] - p.rootX), wrapd(p.ys[s] - p.rootY)));
+  for (let s = 0; s < p.ids.length; s++) if (!p.freed[s]) r = Math.max(r, Math.hypot(wrapd(p.xs[s] - p.rootX), wrapd(p.ys[s] - p.rootY)));
   return { x: p.rootX, y: p.rootY, r };
 }
 

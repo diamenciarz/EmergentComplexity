@@ -6,8 +6,8 @@ import { getDevice } from '../../gpu/device';
 import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
 import { css, DT, initParticles, PALETTE } from '../particles/model';
-import { Counters, EDGE, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, packExtra, PUSH_SCALE } from './gpu';
-import { damagePlants, edgeEnds, feedPlants, hitEdge, makeFlyers, makePlants, Plant, PLANT, plantBounds, pushPlant, relax, sweepEdges } from './plants';
+import { Counters, EDGE, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
+import { damagePlants, edgeEnds, feedPlants, hitEdge, makeFlyers, makePlants, Plant, PLANT, plantBounds, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
 import {
   AMMO, applyContacts, Bullet, ControlMode, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
   seasonName, seedFromQuery, startTick, K_ALL, WOOD, FLYER, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
@@ -62,6 +62,11 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let plants: Plant[] = [];
   let growth = 0;
   let broken = 0;
+  // Freed plant vertices on their way to becoming particles: one request per GPU slot, the rest wait.
+  let spawnSlots: (SpawnRequest | null)[] = [];
+  let spawnQueue: SpawnRequest[] = [];
+  let nextSpawn = 1;
+  let released = 0;
   let impacts = 0;
   let bounds: { x: number; y: number; r: number }[] = [];
 
@@ -152,6 +157,10 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     playTicks = 0;
     last = null;
     nextUid = 1;
+    spawnSlots = new Array(MAX_SPAWNS).fill(null);
+    spawnQueue = [];
+    nextSpawn = 1;
+    released = 0;
     setPhase('loading');
     if (!gpu) return;
     gpu.load(initParticles(world.n, world.k, s), world);
@@ -200,7 +209,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     let info: Uint32Array<ArrayBuffer> | null = null;
     if (withInfo) {
       info = new Uint32Array(PLANT.cap).fill(15);
-      for (let s = 0; s < p.ids.length; s++) info[s] = packExtra(p.colour[s], false, p.feed, base + s);
+      for (let s = 0; s < p.ids.length; s++) if (!p.freed[s]) info[s] = packExtra(p.colour[s], false, p.feed, base + s);
     }
     gpu.setStatics(base, p.xs, p.ys, info);
     // Edges: collision segments (centre and half-vector) in this plant's edge slots.
@@ -243,6 +252,14 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
         if (p.growthEvents !== before) { grown.add(p); growth += p.growthEvents - before; }
       }
     }
+    // Vertices with no edges left leave their plant as free particles.
+    for (const p of plants) {
+      const free = releaseOrphans(p);
+      if (!free.length) continue;
+      grown.add(p);
+      released += free.length;
+      for (const v of free) spawnQueue.push({ ...v, uid: nextSpawn++ });
+    }
     for (const p of plants) {
       if (p.heat > 0 || grown.has(p) || moved.has(p)) { relax(p, world.r, 4); uploadPlant(p, grown.has(p)); }
     }
@@ -276,7 +293,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     if (!gpu) return;
     forcesAt(world, tick, forces);
     const gb: GpuBullet[] = bullets.map((b) => ({ x: b.x, y: b.y, slot: b.id, uid: b.uid }));
-    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion());
+    for (let i = 0; i < MAX_SPAWNS; i++) if (!spawnSlots[i] && spawnQueue.length) spawnSlots[i] = spawnQueue.shift()!;
+    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion(), spawnSlots);
   };
 
   /** Respawned particles go further away than the visible area, so nothing pops into view. */
@@ -378,7 +396,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       `  pair checks      ${Math.round(pairChecks).toLocaleString()}  (${(pairChecks / n).toFixed(0)} per particle, ~${inReach.toFixed(0)} in reach)`,
       `  extra checks     ~${Math.round(n * 9 * (plantVerts() + gpu.flyers) / cells).toLocaleString()}  (${plantVerts()} plant vertices in ${plants.length} plants, ${gpu.flyers} flyers)`,
       `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
-      `  plant growth     ${growth} events, ${broken} edges broken, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
+      `  plant growth     ${growth} events, ${broken} edges broken, ${released} vertices freed, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
       `  edge collisions  swept segment tests against ${plants.reduce((a, p) => a + p.edges.length, 0)} edges for every particle and flyer`,
       `  ship checks      ${n.toLocaleString()}  (~${shipReach.toFixed(0)} particles inside its reach)`,
       `  season update    ${K_ALL * K_ALL} matrix entries uploaded per frame`,
@@ -411,6 +429,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     }
     // A bullet that destroyed something is used up.
     bullets = bullets.filter((b) => c.spent[b.id] < b.uid);
+    // A spawn request is done once a particle answered it.
+    spawnSlots = spawnSlots.map((q, i) => (q && c.spawned[i] >= q.uid ? null : q));
     last = c;
   };
 
@@ -682,7 +702,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
 
   // ---------------------------------------------------------------- start
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmGo = (i: number) => { const p = plants[i % plants.length]; const b = plantBounds(p); ship.x = (b.x + b.r + 0.01) % 1; ship.y = b.y; ship.vx = ship.vy = 0; };
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ broken, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBreak = (i: number, k: number) => { const p = plants[i % plants.length]; for (let e = Math.min(k, p.edges.length) - 1; e >= 0; e--) hitEdge(p, e, 1e9, tick); };
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ broken, released, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
   showOverlay();
   void getDevice().then((device) => {
     if (disposed) return;
