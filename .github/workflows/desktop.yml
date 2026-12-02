@@ -90,6 +90,19 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Release notes from CHANGELOG.md
+        id: notes
+        if: steps.recheck.outputs.publish == 'true'
+        shell: bash
+        run: |
+          {
+            echo 'body<<CHANGELOG_EOF'
+            node scripts/changelog-section.mjs "${{ needs.plan.outputs.version }}"
+            echo
+            echo 'Download the .exe installer below (or the .msi). Installed copies update themselves from this page.'
+            echo 'CHANGELOG_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and publish release
         if: steps.recheck.outputs.publish == 'true'
         uses: tauri-apps/tauri-action@v0
@@ -98,7 +111,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: Emergent Complexity v__VERSION__
-          releaseBody: Download the .exe installer below (or the .msi). Installed copies update themselves from this page.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

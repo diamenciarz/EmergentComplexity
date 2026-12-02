@@ -496,6 +496,22 @@ body.xp-open { overflow: hidden; }
 .tm-swatch.round { border-radius: 3px; border: 0; }
 .tg-removed { text-decoration: line-through; color: var(--danger, #c0392b); }
 .fig-canvas.mc-fig, .widget .fig-canvas.mc-fig { width: auto; height: auto; max-width: 260px; max-height: 280px; align-self: flex-start; }
+
+/* ---------- version history */
+.releases { display: flex; flex-direction: column; gap: 12px; margin-bottom: 40px; }
+.release { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; scroll-margin-top: 20px; }
+.release.current { border-color: var(--accent); }
+.release-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.release-head h2 { font-size: 18px; }
+.release-title { font-weight: 600; }
+.release ul { margin: 8px 0 2px; padding-left: 20px; }
+.release li { margin: 4px 0; line-height: 1.55; }
+.changelog .release li { font-size: 15px; }
+.tag.installed { background: var(--accent); color: var(--accent-ink); }
+.whatsnew-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; padding: 16px; }
+.whatsnew { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(640px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3); }
+.whatsnew-body { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.update-banner .notes div { margin: 2px 0; }
 .dot.mc-short, .tag.behaviour.mc-short::before, .dot.mc-uniform, .tag.behaviour.mc-uniform::before { background: #a3a3a3; }
 .dot.mc-regular, .tag.behaviour.mc-regular::before { background: #2563eb; }
 .dot.mc-irregular, .tag.behaviour.mc-irregular::before { background: #ea580c; }
