@@ -16,6 +16,11 @@ The version must match `package.json`, or the tests fail.
 - **Version history** page (sidebar, under Library), listing every release with a link to its download page. Your installed version is marked.
 - Release notes on GitHub, and in the in-app update banner, now come from this changelog.
 
+## 0.14.0 · 2026-12-02 · Substitution and multiway systems
+- **Substitution systems**: block rules with 2 or 3 colours, neighbour-dependent rules, 2D block rules and sequential (text-editor style) rules. Presets include Thue–Morse, Fibonacci, Cantor and a Sierpiński pattern.
+- **Multiway systems**: every rule applied at every position, drawn as a layered graph of states, with an option to merge equal states and a plot of how many states there are.
+- Galleries of every rule in each space, sortable by behaviour, plus Learn pages and four new glossary terms.
+
 ## 0.12.0 · 2026-12-02 · Turing machines, mobile automata, tag systems, register machines
 - **Turing machines** from 1 state and 2 colours up to 3 states and 3 colours, numbered the same way as in *A New Kind of Science*, with a clickable rule icon, a compressed view and notable machines for each size.
 - **Mobile automata**: 65,536 simple rules and 4.3 billion extended ones, with random-looking examples found by sampling.

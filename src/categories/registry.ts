@@ -8,6 +8,8 @@ import { mountTuringExplorer, mountTuringGallery } from './turing/view';
 import { mountMobileExplorer, mountMobileGallery } from './mobile/view';
 import { mountTagExplorer, mountTagGallery } from './tag/view';
 import { mountRegisterExplorer, mountRegisterGallery } from './register/view';
+import { mountSubstitutionExplorer, mountSubstitutionGallery } from './substitution/view';
+import { mountMultiwayExplorer, mountMultiwayGallery } from './multiway/view';
 
 export interface Category {
   id: string;
@@ -179,7 +181,15 @@ export const CATEGORIES: Category[] = [
     learn: 'mobile',
     mount: (root, route) => (route.path[1] === 'gallery' ? mountMobileGallery(root, route.query) : mountMobileExplorer(root, route.query)),
   },
-  { id: 'substitution', name: 'Substitution systems', blurb: 'Each element is replaced by a block of new elements every step, giving nested patterns.', status: 'planned' },
+  {
+    id: 'substitution',
+    name: 'Substitution systems',
+    blurb: 'Every element is replaced by a block of new elements at each step. Alone, that gives nested fractals (in 1D and 2D); let each element look at its neighbour and randomness appears. Also sequential substitution, one replacement at a time.',
+    space: '196–1,728 rules per gallery, any rule by hand',
+    status: 'ready',
+    learn: 'substitution',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountSubstitutionGallery(root, route.query) : mountSubstitutionExplorer(root, route.query)),
+  },
   {
     id: 'tag',
     name: 'Tag systems',
@@ -189,7 +199,15 @@ export const CATEGORIES: Category[] = [
     learn: 'tag',
     mount: (root, route) => (route.path[1] === 'gallery' ? mountTagGallery(root, route.query) : mountTagExplorer(root, route.query)),
   },
-  { id: 'multiway', name: 'Multiway systems', blurb: 'String rewriting where every possible replacement is followed, giving a branching graph of states.', status: 'planned' },
+  {
+    id: 'multiway',
+    name: 'Multiway systems',
+    blurb: 'String rewriting where every possible replacement is followed at once, giving a graph of states that branches and merges. The idea behind branchial space and quantum mechanics in the Wolfram Physics Project.',
+    space: '90 one-rule and 8,100 two-rule systems, any rules by hand',
+    status: 'ready',
+    learn: 'multiway',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountMultiwayGallery(root, route.query) : mountMultiwayExplorer(root, route.query)),
+  },
   {
     id: 'register',
     name: 'Register machines',
