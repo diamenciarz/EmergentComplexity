@@ -11,7 +11,7 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
-## 0.13.0 · 2026-12-02 · Version history
+## 0.17.0 · 2026-12-02 · Version history
 - **What's new**: after an update, a window shows what changed since the version you last used.
 - **Version history** page (sidebar, under Library), listing every release with a link to its download page. Your installed version is marked.
 - Release notes on GitHub, and in the in-app update banner, now come from this changelog.
