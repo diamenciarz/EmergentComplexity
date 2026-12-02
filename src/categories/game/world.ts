@@ -44,6 +44,8 @@ export interface WorldSpec {
   /** How each particle colour reacts to flyers and to plant wood: k rows × [flyer, wood]. */
   extraCalm: number[];
   extraStorm: number[];
+  /** How flyers react to each particle colour (they feel these only weakly). */
+  flyerRow: number[];
   /** How each colour reacts to the ship (positive: drawn to it). */
   shipCalm: number[];
   shipStorm: number[];
@@ -88,7 +90,9 @@ export function makeWorld(seed: number): WorldSpec {
     extraCalm.push(round2(u2(-0.6, 0.8)), round2(u2(-0.3, 0.7)));
     extraStorm.push(round2(u2(-0.9, 0.9)), round2(u2(-0.5, 0.5)));
   }
-  extraStorm[FOOD * 2 + 1] = round2(u2(0.4, 0.8)); // in storms food shelters in the plants
+  extraStorm[FOOD * 2 + 1] = round2(u2(0.4, 0.8));
+  // Flyers chase or shun particle colours; drawn last so the reactions above stay as they were.
+  const flyerRow = Array.from({ length: k }, () => round2(u2(-1, 1))); // in storms food shelters in the plants
 
   const wobble = Array.from({ length: k * k }, () => ({ amp: round2(u(0.04, 0.16)), period: Math.round(u(1800, 7200)), phase: u(0, Math.PI * 2) }));
 
@@ -96,7 +100,7 @@ export function makeWorld(seed: number): WorldSpec {
   const season = { p1, p2: Math.round(p1 * u(0.31, 0.47)), ph1: u(0, Math.PI * 2), ph2: u(0, Math.PI * 2), mix: round2(u(0.2, 0.4)), bias: round2(u(-0.1, 0.1)) };
 
   const n = N_PARTICLES;
-  return { seed, k, n, r: radiusFor(n, 24), friction: 0.05, force: 10, beta: 0.3, calm, storm, extraCalm, extraStorm, shipCalm, shipStorm, wobble, season };
+  return { seed, k, n, r: radiusFor(n, 24), friction: 0.05, force: 10, beta: 0.3, calm, storm, extraCalm, extraStorm, flyerRow, shipCalm, shipStorm, wobble, season };
 }
 
 /** Danger level in [0, 1] at a given tick: 0 is the calmest weather, 1 a full storm. */
@@ -122,6 +126,7 @@ export function forcesAt(w: WorldSpec, tick: number, out?: { matrix: number[]; s
     }
     for (let x = 0; x < 2; x++) o.matrix[i * K_ALL + w.k + x] = w.extraCalm[i * 2 + x] + (w.extraStorm[i * 2 + x] - w.extraCalm[i * 2 + x]) * d;
     o.ship[i] = w.shipCalm[i] + (w.shipStorm[i] - w.shipCalm[i]) * d;
+    o.matrix[FLYER * K_ALL + i] = w.flyerRow[i];
   }
   return o;
 }
