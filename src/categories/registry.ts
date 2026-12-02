@@ -3,6 +3,7 @@ import { CAConfig, mountCAExplorer, mountCAGallery } from './ca1d/view';
 import { mountHypergraphExplorer, mountHypergraphGallery } from './hypergraph/view';
 import { mountParticleExplorer, mountParticleGallery } from './particles/view';
 import { mountGame } from './game/view';
+import { mountConvExplorer, mountConvGallery, mountLeniaGallery } from './conv/view';
 
 export interface Category {
   id: string;
@@ -136,6 +137,24 @@ export const CATEGORIES: Category[] = [
     action: 'Play',
     mount: (root, route) => mountGame(root, route.query),
   },
+  {
+    id: 'conv',
+    name: 'Convolution automata',
+    blurb: 'Every cell holds a brightness from 0 to 1 and updates by a weighted sum of its 3×3 neighbourhood (a convolution) passed through an activation function. Nine numbers and one formula give worms, waves, dividing cells and slime moulds; Game of Life is one special case.',
+    space: 'any 3×3 kernel × any activation',
+    status: 'ready',
+    learn: 'convolution',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountConvGallery(root, route.query) : mountConvExplorer(root, route.query, 'neural')),
+  },
+  {
+    id: 'lenia',
+    name: 'Lenia',
+    blurb: 'Game of Life made smooth: a large ring-shaped kernel, a bell-shaped growth function and tiny time steps. Home of Orbium and hundreds of other gliding, spinning and dividing “creatures”.',
+    space: 'kernel radius, rings, μ, σ, T',
+    status: 'ready',
+    learn: 'lenia',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountLeniaGallery(root) : mountConvExplorer(root, route.query, 'lenia')),
+  },
   { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
   { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
   { id: 'turing', name: 'Turing machines', blurb: 'A head with a few states moving on a tape of cells. Numbered by state and colour count.', space: '4,096 (2 states, 2 colours)', status: 'planned' },
@@ -157,7 +176,15 @@ export const TREE: CategoryGroup[] = [
     blurb: 'A grid of cells that all update at once, each looking only at its neighbours.',
     children: [
       { id: 'ca1d', name: 'One-dimensional', blurb: 'A single row of cells; time runs down the page.', children: ['eca', 'tca3'] },
-      { id: 'ca2d', name: 'Two-dimensional', blurb: 'A flat grid of cells; time is animation.', children: ['life'] },
+      {
+        id: 'ca2d',
+        name: 'Two-dimensional',
+        blurb: 'A flat grid of cells; time is animation.',
+        children: [
+          'life',
+          { id: 'ca-continuous', name: 'Continuous (convolution)', blurb: 'Cells hold any value from 0 to 1 and look at their neighbourhood through a weighted sum, a convolution with a kernel.', children: ['conv', 'lenia'] },
+        ],
+      },
       { id: 'ca-variants', name: 'Variants', blurb: 'Relaxing the “everyone updates at once” assumption.', children: ['mobile'] },
     ],
   },
