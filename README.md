@@ -11,6 +11,7 @@ The app is an index of program categories. For each one you can pick a rule and 
 | Elementary cellular automata | 256 rules (k=2, r=1) | Explore any rule from a single cell, a random row or a custom pattern; see the rule icon and its mirror/complement equivalents; gallery of all 256 rules, filterable to the 88 symmetry classes |
 | Three-colour totalistic automata | 2,187 codes (k=3, r=1) | Same explorer and a lazily rendered gallery of every code |
 | Spatial hypergraphs | Any Wolfram-model rule | Type a rewriting rule such as `{{x,y},{x,z}} -> {{x,z},{x,w},{y,w},{z,w}}`, run it from self-loops or your own state, and watch the hypergraph grow with a live force-directed layout in 2D or 3D, plus a running estimate of its dimension. Curated presets and a gallery of reproducible random rules for a chosen signature (e.g. `2₂ → 3₂`) |
+| Particle Life | Any k×k attraction matrix, up to 8 colours | Coloured particles that pull and push each other according to an editable, possibly asymmetric matrix. Drag matrix cells to change them, randomize (optionally symmetric), transpose, pick presets (cells with membranes, chasers, snakes, rock-paper-scissors, a symmetric world that settles), tune radius, friction, force and the repulsion core, and watch a live motion readout. A gallery of reproducible random matrices labels each one as settling, jiggling or moving |
 
 Turing machines, mobile automata, substitution systems, tag systems, multiway systems and register machines are listed as planned.
 
@@ -18,6 +19,7 @@ Turing machines, mobile automata, substitution systems, tag systems, multiway sy
 
 - **Cellular automata** evolve in a WebGPU compute shader. Each workgroup owns one rule and steps through time with a barrier between rows, so a whole rule gallery (all 256 or all 2,187 rules) is a single dispatch.
 - **Hypergraph layout and drawing** run on the GPU: all-pairs repulsion through workgroup tiles plus springs along a CSR neighbour list, rendered straight from the position buffer as instanced lines, arrows, filled hyperedges and points. This is what makes the 3D view possible.
+- **Particle Life** runs entirely on the GPU: each step counts particles into a grid of cells one interaction radius wide, prefix-sums the counts, scatters particles into cell order and then sums forces from the 3×3 nearby cells, so cost grows with n rather than n². 8,000 particles by default, up to 60,000. The CPU fallback uses the same grid (up to 4,000 particles), and the two agree to float precision.
 - Without WebGPU everything falls back to the CPU (the 3D hypergraph view needs WebGPU). The **GPU** page (bottom of the sidebar) shows which backend is active, lets you switch WebGPU off, and runs a GPU-vs-CPU check that compares every cell of every rule.
 
 ### Is a hypergraph 2D or 3D?
