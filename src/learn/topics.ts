@@ -3,6 +3,7 @@ import { forceCurveWidget, motifDemos, oneColourDemo, symmetryDemo } from './par
 import { seasonWidget } from './game';
 import { activationShapes, convolutionWidget, flickerDemo, growthWidget, lifeTable, orbiumVariants, presetDemos, ringKernelWidget } from './conv';
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
+import { MACHINE_TOPICS } from './machineTopics';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
 /**
@@ -23,7 +24,7 @@ export interface Topic {
   title: string;
   summary: string;
   /** Section on the Learn index. */
-  section: 'Foundations' | 'Cellular automata' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Big ideas';
+  section: 'Foundations' | 'Cellular automata' | 'Machines' | 'Rewriting systems' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Big ideas';
   blocks: Block[];
 }
 
@@ -422,6 +423,7 @@ export const TOPICS: Topic[] = [
       ] },
     ],
   },
+  ...MACHINE_TOPICS,
   {
     id: 'irreducibility',
     section: 'Big ideas',

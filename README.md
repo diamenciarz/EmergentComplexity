@@ -16,7 +16,12 @@ The app is an index of program categories. For each one you can pick a rule and 
 | Convolution automata | Any 3×3 kernel × any activation formula | Continuous 2D automata in the style of Neural Patterns: every cell is a brightness from 0 to 1, updated by a weighted sum of its 3×3 neighbourhood passed through an activation function you type as a formula (`1 - 2^(-0.6*x^2)`, `abs(1.2*x)`, `(x == 3) + (x == 11) + (x == 12)`…). Presets for worms, waves, mitosis, slime mould, pathways and Game of Life; drag kernel weights, draw on the grid, and browse a gallery of random kernels |
 | Lenia | Kernel radius, rings, μ, σ, T | Chan's continuous Life: a ring-shaped kernel, a Gaussian growth function and small time steps. Seven catalogued creatures (Orbium, Gyrorbium, Scutium, Hydrogeminium…), multiple copies, random soups, click to drop creatures, live kernel and growth plots |
 
-Turing machines, mobile automata, substitution systems, tag systems, multiway systems and register machines are listed as planned.
+| Turing machines | (2sk)^(sk) for s states, k colours: 4,096 (2,2), 2,985,984 (2,3 and 3,2), up to 3,3 | Numbered exactly as Wolfram's `TuringMachine` (machine 596440 is the universal 2,3 machine). Explorer with a clickable NKS-style rule icon, blank/random/pattern tapes and a compressed view (only steps that reach new cells). Paged gallery of any size; spaces up to 3 million can be sorted by behaviour (stays in a region / moves steadily / uneven growth), scanned on the GPU |
+| Mobile automata | 65,536 simple, 4.3 billion extended | One active cell updated per step; extended rules rewrite the whole neighbourhood, which is where random-looking behaviour appears. Same explorer and gallery features |
+| Tag systems | Post (225 per deletion number), NKS 2-tag (50,625), cyclic | Remove from the front, append a block chosen by what was removed. Row picture plus a length plot; presets include Post's unsolved 00 / 1101 system and Cook's cyclic tag example; galleries sortable into dies out / repeats / grows / irregular |
+| Register machines | (2+2L)^L programs of length L | Two registers, increment and decrement-jump instructions. NKS-style picture of the active instruction and register bars, plots, an instruction editor, and galleries up to 8 instructions (sortable up to 5) |
+
+Substitution systems, multiway systems, two-dimensional Life-like automata and flocking are listed as planned.
 
 ### GPU acceleration (WebGPU)
 
@@ -24,6 +29,7 @@ Turing machines, mobile automata, substitution systems, tag systems, multiway sy
 - **Hypergraph layout and drawing** run on the GPU: all-pairs repulsion through workgroup tiles plus springs along a CSR neighbour list, rendered straight from the position buffer as instanced lines, arrows, filled hyperedges and points. This is what makes the 3D view possible.
 - **Particle Life** runs entirely on the GPU: each step counts particles into a grid of cells one interaction radius wide, prefix-sums the counts, scatters particles into cell order and then sums forces from the 3×3 nearby cells, so cost grows with n rather than n². 8,000 particles by default, up to 60,000. The CPU fallback uses the same grid (up to 4,000 particles), and the two agree to float precision.
 - **Convolution automata and Lenia** run as one compute dispatch per step over two ping-pong storage buffers. The activation formula is parsed by a small expression language (`src/categories/conv/expr.ts`) and compiled both to a JavaScript closure and into the WGSL shader, so both backends compute the same function; the GPU and CPU agree to float precision. The CPU fallback convolves large Lenia kernels with an FFT.
+- **Turing machine rule spaces** (up to about 3 million machines) are sorted by behaviour in one compute pass, one invocation per machine with its tape packed 16 cells per word in private memory. The result matches the CPU scan exactly.
 - Without WebGPU everything falls back to the CPU (the 3D hypergraph view needs WebGPU). The **GPU** page (bottom of the sidebar) shows which backend is active, lets you switch WebGPU off, and runs a GPU-vs-CPU check that compares every cell of every rule.
 
 ### Is a hypergraph 2D or 3D?

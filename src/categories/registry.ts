@@ -4,6 +4,10 @@ import { mountHypergraphExplorer, mountHypergraphGallery } from './hypergraph/vi
 import { mountParticleExplorer, mountParticleGallery } from './particles/view';
 import { mountGame } from './game/view';
 import { mountConvExplorer, mountConvGallery, mountLeniaGallery } from './conv/view';
+import { mountTuringExplorer, mountTuringGallery } from './turing/view';
+import { mountMobileExplorer, mountMobileGallery } from './mobile/view';
+import { mountTagExplorer, mountTagGallery } from './tag/view';
+import { mountRegisterExplorer, mountRegisterGallery } from './register/view';
 
 export interface Category {
   id: string;
@@ -157,12 +161,44 @@ export const CATEGORIES: Category[] = [
   },
   { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
   { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
-  { id: 'turing', name: 'Turing machines', blurb: 'A head with a few states moving on a tape of cells. Numbered by state and colour count.', space: '4,096 (2 states, 2 colours)', status: 'planned' },
-  { id: 'mobile', name: 'Mobile automata', blurb: 'Like cellular automata, but only one active cell is updated at each step.', status: 'planned' },
+  {
+    id: 'turing',
+    name: 'Turing machines',
+    blurb: 'A head with a few internal states moves along a tape of cells, reading and writing one cell per step. Numbered exactly as in A New Kind of Science, from the 4,096 two-state machines up to the 2,3 machine proved universal.',
+    space: '4,096 (2,2) · 2,985,984 (2,3) · up to 3,3',
+    status: 'ready',
+    learn: 'turing',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountTuringGallery(root, route.query) : mountTuringExplorer(root, route.query)),
+  },
+  {
+    id: 'mobile',
+    name: 'Mobile automata',
+    blurb: 'Like a cellular automaton, but only one active cell is updated at each step, and the rule also says where the active cell goes next. Simple ones give nested patterns; letting the rule rewrite the whole neighbourhood gives randomness.',
+    space: '65,536 simple · 4.3 billion extended',
+    status: 'ready',
+    learn: 'mobile',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountMobileGallery(root, route.query) : mountMobileExplorer(root, route.query)),
+  },
   { id: 'substitution', name: 'Substitution systems', blurb: 'Each element is replaced by a block of new elements every step, giving nested patterns.', status: 'planned' },
-  { id: 'tag', name: 'Tag systems', blurb: 'Remove elements from the front of a sequence and append blocks to the end depending on what was removed.', status: 'planned' },
+  {
+    id: 'tag',
+    name: 'Tag systems',
+    blurb: 'Remove a few elements from the front of a sequence and append a block at the end, chosen by what was removed. Post’s 1921 example 00 / 1101 is still unsolved; cyclic tag systems made rule 110’s universality proof work.',
+    space: 'Post, NKS and cyclic; 225–50,625 per gallery',
+    status: 'ready',
+    learn: 'tag',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountTagGallery(root, route.query) : mountTagExplorer(root, route.query)),
+  },
   { id: 'multiway', name: 'Multiway systems', blurb: 'String rewriting where every possible replacement is followed, giving a branching graph of states.', status: 'planned' },
-  { id: 'register', name: 'Register machines', blurb: 'A few registers holding integers, a tiny program of increments and decrement-jumps.', status: 'planned' },
+  {
+    id: 'register',
+    name: 'Register machines',
+    blurb: 'Two registers holding whole numbers and a tiny program of increments and decrement-and-jumps: the simplest model of an ordinary computer. Watch the registers as bars and find the rare short programs that don’t just count.',
+    space: '(2+2L)^L programs of length L',
+    status: 'ready',
+    learn: 'register',
+    mount: (root, route) => (route.path[1] === 'gallery' ? mountRegisterGallery(root, route.query) : mountRegisterExplorer(root, route.query)),
+  },
 ];
 
 /**
