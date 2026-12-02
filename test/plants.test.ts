@@ -67,6 +67,7 @@ describe('flyers and extra colours', () => {
     const f = forcesAt(makeWorld(2), 0);
     expect(f.matrix).toHaveLength(K_ALL * K_ALL);
     expect(f.matrix.slice(5, 7).some((v) => v !== 0)).toBe(true);
-    expect(f.matrix.slice(5 * K_ALL).every((v) => v === 0)).toBe(true);
+    expect(f.matrix.slice(5 * K_ALL, 5 * K_ALL + 5).some((v) => v !== 0)).toBe(true); // flyers' own row
+    expect(f.matrix.slice(6 * K_ALL).every((v) => v === 0)).toBe(true); // wood feels nothing
   });
 });
