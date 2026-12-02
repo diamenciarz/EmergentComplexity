@@ -28,7 +28,10 @@ async function init(): Promise<GPUDevice | null> {
     if (!adapter) { lastError = 'No WebGPU adapter available'; return null; }
     const info = (adapter as GPUAdapter & { info?: GPUAdapterInfo }).info;
     adapterInfo = info ? [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') : '';
+    // Timestamp queries power the per-stage timings in debug overlays; ask for them where they exist.
+    const requiredFeatures: GPUFeatureName[] = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
     const device = await adapter.requestDevice({
+      requiredFeatures,
       requiredLimits: {
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         maxBufferSize: adapter.limits.maxBufferSize,

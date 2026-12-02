@@ -2,6 +2,7 @@ import type { Route } from '../router';
 import { CAConfig, mountCAExplorer, mountCAGallery } from './ca1d/view';
 import { mountHypergraphExplorer, mountHypergraphGallery } from './hypergraph/view';
 import { mountParticleExplorer, mountParticleGallery } from './particles/view';
+import { mountGame } from './game/view';
 
 export interface Category {
   id: string;
@@ -12,6 +13,10 @@ export interface Category {
   status: 'ready' | 'planned';
   /** Learn topic that explains this category. */
   learn?: string;
+  /** False for pages with no gallery of rules (games). */
+  gallery?: boolean;
+  /** Label for the main button and nav link, if not "Explore". */
+  action?: string;
   mount?: (root: HTMLElement, route: Route) => () => void;
 }
 
@@ -120,6 +125,17 @@ export const CATEGORIES: Category[] = [
     learn: 'particle-life',
     mount: (root, route) => (route.path[1] === 'gallery' ? mountParticleGallery(root, route.query) : mountParticleExplorer(root, route.query)),
   },
+  {
+    id: 'swarm-pilot',
+    name: 'Swarm Pilot',
+    blurb: 'A game in a Particle Life world. Fly a small ship among living swarms: collect green, dodge red, shoot yellow. Every creature is emergent, and slow seasons reshape the attraction matrix. Each map comes from a seed.',
+    space: 'one map per seed',
+    status: 'ready',
+    learn: 'swarm-pilot',
+    gallery: false,
+    action: 'Play',
+    mount: (root, route) => mountGame(root, route.query),
+  },
   { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
   { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
   { id: 'turing', name: 'Turing machines', blurb: 'A head with a few states moving on a tape of cells. Numbered by state and colour count.', space: '4,096 (2 states, 2 colours)', status: 'planned' },
@@ -159,6 +175,12 @@ export const TREE: CategoryGroup[] = [
     name: 'Particle systems',
     blurb: 'No grid at all: particles move continuously and interact with whatever is nearby. Not cellular automata, but the same story of simple local rules and emergent structure.',
     children: ['particle-life', 'boids'],
+  },
+  {
+    id: 'games',
+    name: 'Games',
+    blurb: 'Playable worlds built from the programs above. Nothing in them is animated by hand: the creatures are the simulation.',
+    children: ['swarm-pilot'],
   },
   {
     id: 'machines',

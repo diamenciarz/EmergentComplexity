@@ -360,3 +360,36 @@ body.focus-mode #app { grid-template-columns: 1fr; }
   .focus-actions { display: none; }
   .explorer.focused > .panel { width: calc(100% - 12px); }
 }
+
+/* ---------- Swarm Pilot (game) */
+.sp-page { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 40px); min-height: 420px; }
+.sp-page.focused { position: fixed; inset: 0; z-index: 30; height: auto; padding: 6px; background: #06080c; }
+.sp-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sp-bar h2 { margin-right: 8px; }
+.sp-page.focused .sp-bar h2 { color: #e8ecf4; font-size: 16px; }
+.sp-seed-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.sp-seed { width: 110px; font-family: var(--mono); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.sp-spacer { flex: 1; }
+.sp-stage { position: relative; flex: 1 1 auto; min-height: 0; border-radius: var(--radius); overflow: hidden; background: #06080c; outline: none; }
+.sp-canvas, .sp-hud { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.sp-hud { pointer-events: none; }
+.sp-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(4, 6, 10, 0.45); }
+.sp-card { max-width: 520px; max-height: 100%; overflow: auto; padding: 22px 24px; border-radius: 12px; background: rgba(16, 20, 30, 0.92); color: #e8ecf4; border: 1px solid #2d3342; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+.sp-card h1 { font-size: 28px; margin-bottom: 8px; }
+.sp-card h3 { color: #8d93a3; margin: 0 0 4px; }
+.sp-card p { margin: 8px 0; }
+.sp-card .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.sp-card .btn:not(.primary) { background: #1a1e27; color: #e8ecf4; border-color: #2d3342; }
+.sp-legend { display: grid; gap: 4px; margin: 12px 0; font-size: 13px; }
+.sp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; box-shadow: 0 0 8px currentColor; }
+.sp-legend b { margin-right: 2px; }
+.sp-keys { font-size: 12px; color: #aab1c0; }
+.sp-keys kbd { display: inline-block; min-width: 18px; padding: 0 5px; margin: 0 2px; border: 1px solid #3a4152; border-bottom-width: 2px; border-radius: 4px; font: 11px/16px var(--mono); text-align: center; color: #e8ecf4; }
+.sp-w-chart { width: 100%; height: 120px; display: block; margin: 8px 0 0; }
+.sp-w-seed { width: 110px; margin: 0 6px; }
+.sp-w-mats { display: flex; gap: 24px; flex-wrap: wrap; }
+.sp-w-grid { display: grid; gap: 2px; margin-top: 4px; font: 11px/24px var(--mono); text-align: center; }
+.sp-w-sw { width: 12px; height: 12px; border-radius: 50%; align-self: center; justify-self: center; }
+.sp-w-cell { border-radius: 3px; height: 24px; }
+.sp-w-ship { color: var(--muted); }
+.sp-debug { position: absolute; left: 10px; bottom: 10px; margin: 0; padding: 10px 12px; max-width: calc(100% - 20px); overflow: auto; border-radius: 8px; background: rgba(6, 8, 12, 0.82); color: #b8f7c8; font: 11px/1.45 var(--mono); pointer-events: none; white-space: pre; }

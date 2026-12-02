@@ -1,0 +1,228 @@
+import { rng } from '../../lib/rng';
+import { radiusFor } from '../particles/model';
+
+/**
+ * Swarm Pilot: a small ship flying through a Particle Life world.
+ *
+ * Everything about a map follows from one seed: the starting positions, the two
+ * attraction matrices the world swings between (a calm one and a stormy one),
+ * how each colour reacts to the ship, the slow per-entry wobble, and the season
+ * schedule. Nothing in this file touches the GPU, so it is unit-tested and
+ * shared with the HUD (which draws the season forecast from it).
+ */
+
+/** Colour roles. The numbers are palette indices: red, yellow, green, then two harmless "wildlife" colours. */
+export const HAZARD = 0;
+export const AMMO = 1;
+export const FOOD = 2;
+export const K = 5;
+export const ROLE_NAMES = ['Hazard', 'Ammo', 'Food', 'Wildlife', 'Wildlife'];
+
+/** Simulation ticks per second of play. One tick is one Particle Life step. */
+export const TICKS_PER_SECOND = 90;
+export const N_PARTICLES = 14000;
+export const MAX_BULLETS = 32;
+
+export interface Wobble { amp: number; period: number; phase: number }
+
+export interface WorldSpec {
+  seed: number;
+  k: number;
+  n: number;
+  r: number;
+  friction: number;
+  force: number;
+  beta: number;
+  /** k×k matrices, row-major: matrix[i*k + j] is how colour i reacts to colour j. */
+  calm: number[];
+  storm: number[];
+  /** How each colour reacts to the ship (positive: drawn to it). */
+  shipCalm: number[];
+  shipStorm: number[];
+  /** Small independent drift of every matrix entry, so no two calm spells are quite alike. */
+  wobble: Wobble[];
+  /** Season schedule: two incommensurate waves, in ticks. */
+  season: { p1: number; p2: number; ph1: number; ph2: number; mix: number; bias: number };
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+const round2 = (x: number) => Math.round(x * 100) / 100;
+
+export function makeWorld(seed: number): WorldSpec {
+  const rand = rng((seed ^ 0x51ab1e) >>> 0);
+  const u = (lo: number, hi: number) => lo + (hi - lo) * rand();
+  const k = K;
+  const at = (i: number, j: number) => i * k + j;
+
+  const calm = Array.from({ length: k * k }, () => round2(u(-0.8, 0.8)));
+  calm[at(FOOD, FOOD)] = round2(u(0.55, 0.9)); // food grows in clumps you can harvest
+  calm[at(AMMO, AMMO)] = round2(u(0.3, 0.7));
+  calm[at(HAZARD, HAZARD)] = round2(u(0.2, 0.6));
+  calm[at(HAZARD, FOOD)] = round2(u(-0.4, 0.1)); // in calm weather hazards leave food alone
+  calm[at(FOOD, HAZARD)] = round2(u(-0.3, 0.2));
+
+  const storm = calm.map((v) => round2(clamp(v + u(-0.7, 0.7), -1, 1)));
+  storm[at(HAZARD, FOOD)] = round2(u(0.6, 1)); // storms: hazards swarm the food...
+  storm[at(FOOD, HAZARD)] = round2(u(-0.9, -0.4)); // ...and the food scatters
+  storm[at(HAZARD, HAZARD)] = round2(u(-0.2, 0.5));
+  storm[at(FOOD, FOOD)] = round2(u(0.1, 0.5));
+
+  // Food is a little skittish even when calm, so it has to be chased rather than vacuumed up.
+  const shipCalm = [round2(u(-0.7, -0.2)), round2(u(0, 0.15)), round2(u(-0.35, 0)), round2(u(-0.3, 0.3)), round2(u(-0.3, 0.3))];
+  const shipStorm = [round2(u(0.75, 1)), round2(u(-0.1, 0.1)), round2(u(-0.7, -0.35)), round2(u(-0.5, 0.5)), round2(u(-0.5, 0.5))];
+
+  const wobble = Array.from({ length: k * k }, () => ({ amp: round2(u(0.04, 0.16)), period: Math.round(u(1800, 7200)), phase: u(0, Math.PI * 2) }));
+
+  const p1 = Math.round(u(100, 160) * TICKS_PER_SECOND);
+  const season = { p1, p2: Math.round(p1 * u(0.31, 0.47)), ph1: u(0, Math.PI * 2), ph2: u(0, Math.PI * 2), mix: round2(u(0.2, 0.4)), bias: round2(u(-0.1, 0.1)) };
+
+  const n = N_PARTICLES;
+  return { seed, k, n, r: radiusFor(n, 24), friction: 0.05, force: 10, beta: 0.3, calm, storm, shipCalm, shipStorm, wobble, season };
+}
+
+/** Danger level in [0, 1] at a given tick: 0 is the calmest weather, 1 a full storm. */
+export function danger(w: WorldSpec, tick: number): number {
+  const s = w.season;
+  const wave = (1 - s.mix) * Math.sin((2 * Math.PI * tick) / s.p1 + s.ph1) + s.mix * Math.sin((2 * Math.PI * tick) / s.p2 + s.ph2);
+  // Sharpen the wave a little so seasons have clear calm and stormy stretches rather than lingering in between.
+  const x = clamp(0.5 + 0.62 * (wave + s.bias), 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+/** The attraction matrix and the ship reactions in force at a tick. */
+export function forcesAt(w: WorldSpec, tick: number, out?: { matrix: number[]; ship: number[] }): { matrix: number[]; ship: number[] } {
+  const d = danger(w, tick);
+  const o = out ?? { matrix: new Array(w.k * w.k).fill(0), ship: new Array(w.k).fill(0) };
+  for (let e = 0; e < w.k * w.k; e++) {
+    const wb = w.wobble[e];
+    o.matrix[e] = clamp(w.calm[e] + (w.storm[e] - w.calm[e]) * d + wb.amp * Math.sin((2 * Math.PI * tick) / wb.period + wb.phase), -1, 1);
+  }
+  for (let i = 0; i < w.k; i++) o.ship[i] = w.shipCalm[i] + (w.shipStorm[i] - w.shipCalm[i]) * d;
+  return o;
+}
+
+/** The tick a map's game clock starts at: the first calm moment, so every map opens with time to look around. */
+export function startTick(w: WorldSpec): number {
+  for (let t = 0; t < 1200 * TICKS_PER_SECOND; t += TICKS_PER_SECOND) if (danger(w, t) < 0.2) return t;
+  return 0;
+}
+
+export type SeasonName = 'Calm' | 'Unsettled' | 'Stormy' | 'Storm';
+export function seasonName(d: number): SeasonName {
+  return d < 0.3 ? 'Calm' : d < 0.55 ? 'Unsettled' : d < 0.8 ? 'Stormy' : 'Storm';
+}
+
+/** Ticks until the danger level next crosses `level` going the other way (null if not within `horizon`). */
+export function nextChange(w: WorldSpec, tick: number, level = 0.55, horizon = 600 * TICKS_PER_SECOND): number | null {
+  const above = danger(w, tick) >= level;
+  const stepT = TICKS_PER_SECOND / 2;
+  for (let t = stepT; t <= horizon; t += stepT) if ((danger(w, tick + t) >= level) !== above) return t;
+  return null;
+}
+
+// --------------------------------------------------------------------- ship
+
+export interface Ship {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** Heading in radians; 0 points right, angles grow clockwise on screen (y points down). */
+  angle: number;
+  hull: number;
+  ammo: number;
+  food: number;
+  kills: number;
+  /** Ticks of invulnerability left (after launch). */
+  shield: number;
+  cooldown: number;
+}
+
+export interface Controls { thrust: boolean; reverse: boolean; left: boolean; right: boolean; fire: boolean }
+
+/** `id` is the bullet's slot on the GPU (0..MAX_BULLETS-1); `uid` numbers bullets from 1 in the order they were fired. */
+export interface Bullet { x: number; y: number; vx: number; vy: number; ttl: number; id: number; uid: number }
+
+export const SHIP = {
+  /** Contact radius in world widths: particles closer than this are eaten or bite. */
+  radius: 0.0055,
+  /** Range at which particles feel the ship, as a multiple of the interaction radius. */
+  reach: 3,
+  /** How strongly particles react to the ship, relative to the particle-particle force. */
+  pull: 2.2,
+  thrust: 0.16,
+  reverse: 0.08,
+  turn: 3.6,
+  /** Fraction of velocity kept per second. */
+  drag: 0.35,
+  maxHull: 100,
+  startAmmo: 15,
+  maxAmmo: 60,
+  /** Ammo gained per yellow dot picked up. */
+  ammoPerDot: 0.5,
+  bite: 4,
+  repair: 0.25,
+  bulletSpeed: 0.42,
+  bulletLife: 1.1,
+  bulletRadius: 0.006,
+  fireDelay: 0.16,
+  shieldTime: 3,
+};
+
+export function newShip(w: WorldSpec): Ship {
+  const r = rng((w.seed ^ 0xc0ffee) >>> 0);
+  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0 };
+}
+
+const wrap = (x: number) => x - Math.floor(x);
+
+/** Advances the ship and its bullets by one tick. Returns a bullet if one was fired. */
+export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, uid = 0): Bullet | null {
+  const dt = 1 / TICKS_PER_SECOND;
+  if (c.left) s.angle -= SHIP.turn * dt;
+  if (c.right) s.angle += SHIP.turn * dt;
+  const ax = Math.cos(s.angle), ay = Math.sin(s.angle);
+  const acc = (c.thrust ? SHIP.thrust : 0) - (c.reverse ? SHIP.reverse : 0);
+  s.vx += ax * acc * dt; s.vy += ay * acc * dt;
+  const keep = Math.pow(SHIP.drag, dt);
+  s.vx *= keep; s.vy *= keep;
+  s.x = wrap(s.x + s.vx * dt); s.y = wrap(s.y + s.vy * dt);
+  if (s.shield > 0) s.shield--;
+  if (s.cooldown > 0) s.cooldown--;
+
+  for (const b of bullets) { b.x = wrap(b.x + b.vx * dt); b.y = wrap(b.y + b.vy * dt); b.ttl--; }
+  for (let i = bullets.length - 1; i >= 0; i--) if (bullets[i].ttl <= 0) bullets.splice(i, 1);
+
+  if (c.fire && s.cooldown <= 0 && s.ammo >= 1 && bullets.length < MAX_BULLETS && s.hull > 0) {
+    s.ammo--;
+    s.cooldown = Math.round(SHIP.fireDelay * TICKS_PER_SECOND);
+    const nose = SHIP.radius * 1.6;
+    const b: Bullet = {
+      x: wrap(s.x + ax * nose), y: wrap(s.y + ay * nose),
+      vx: s.vx + ax * SHIP.bulletSpeed, vy: s.vy + ay * SHIP.bulletSpeed,
+      ttl: Math.round(SHIP.bulletLife * TICKS_PER_SECOND), id: slot, uid,
+    };
+    bullets.push(b);
+    return b;
+  }
+  return null;
+}
+
+/** Applies what the GPU reported since the last frame: particles eaten, bites taken, hazards shot. */
+export function applyContacts(s: Ship, d: { bites: number; food: number; ammo: number; kills: number }): void {
+  s.food += d.food;
+  s.kills += d.kills;
+  s.ammo = Math.min(SHIP.maxAmmo, s.ammo + d.ammo * SHIP.ammoPerDot);
+  if (s.shield <= 0) s.hull -= d.bites * SHIP.bite;
+  s.hull = clamp(s.hull + d.food * SHIP.repair, 0, SHIP.maxHull);
+}
+
+// ------------------------------------------------------------------- seeds
+
+/** Map seeds are shown as short codes so they are easy to read out and type. */
+export function seedFromQuery(q: URLSearchParams): number | null {
+  const v = q.get('seed');
+  if (v === null || v === '') return null;
+  const x = Number(v);
+  return Number.isFinite(x) ? Math.abs(Math.round(x)) % 1_000_000_000 : null;
+}
