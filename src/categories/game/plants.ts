@@ -53,6 +53,21 @@ export const PLANT = {
   pushGain: 0.25,
   /** Ship: unanchored vertices within this many ship radii are shoved aside. */
   shove: 3,
+  /** Vertices a plant can add from feeding alone before it stalls; each pollination raises the limit. */
+  ownGrowth: 20,
+  pollenGrowth: 18,
+  /** Growth events at a pollinated vertex, and the chance each new vertex there is fruit. */
+  burst: 3,
+  burstFruit: 0.4,
+  /** Chance a pollination also drops a seed, and how far (world widths) it drifts before rooting. */
+  seedChance: 0.5,
+  seedDrift: [0.05, 0.12] as [number, number],
+  /** Plants per map at most (GPU slots). */
+  maxPlants: 9,
+  /** A tip blooms after this fraction of `hunger` of fresh contact, only while danger is below `calm`. */
+  bloomFeed: 0.5,
+  calm: 0.4,
+  maxBlooms: 3,
 };
 
 export interface Plant {
@@ -92,6 +107,13 @@ export interface Plant {
   /** Total contact recorded per slot at the last growth check. */
   lastTouch: number[];
   growthEvents: number;
+  /** Index into PLANT_RULES: plants of one species pollinate each other. */
+  species: number;
+  /** Vertex count above which feeding alone no longer grows the plant. */
+  limit: number;
+  /** Flowering tips: flyers that brush one pick up its pollen. */
+  bloom: boolean[];
+  pollinations: number;
   /** Layout energy: >0 while springs are still settling. */
   heat: number;
 }
@@ -104,20 +126,30 @@ export function makePlants(seed: number, r: number, count?: number): Plant[] {
   const n = count ?? 5 + Math.floor(rand() * 4);
   const out: Plant[] = [];
   for (let p = 0; p < n; p++) {
-    const def = PLANT_RULES[Math.floor(rand() * PLANT_RULES.length)];
-    const plant: Plant = {
-      id: p, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], freed: [], vborn: [],
-      feed: [2, 3, 4][Math.floor(rand() * 3)], root: 0, rootX: rand(), rootY: rand(), nextId: 0, rand: rng(Math.floor(rand() * 2 ** 31)), lastTouch: [], growthEvents: 0, heat: 1,
-    };
-    for (const e of def.init) addEdge(plant, e.slice(), 0, r);
-    plant.nextId = Math.max(...def.init.flat()) + 1;
+    const species = Math.floor(rand() * PLANT_RULES.length);
+    const feed = [2, 3, 4][Math.floor(rand() * 3)];
+    const rootX = rand(), rootY = rand();
+    const own = rng(Math.floor(rand() * 2 ** 31));
+    const plant = newPlant(p, species, feed, rootX, rootY, own, r, 0);
     // A seedling: a few growth events before the map starts.
     const sprout = 6 + Math.floor(rand() * 10);
     for (let g = 0; g < sprout; g++) grow(plant, plant.ids[Math.floor(plant.rand() * plant.ids.length)], 0, r, true);
     relax(plant, r, 400);
+    plant.limit = plant.ids.length + PLANT.ownGrowth;
     out.push(plant);
   }
   return out;
+}
+
+function newPlant(id: number, species: number, feed: number, rootX: number, rootY: number, rand: () => number, r: number, tick: number): Plant {
+  const def = PLANT_RULES[species];
+  const plant: Plant = {
+    id, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], freed: [], vborn: [], bloom: [],
+    feed, root: 0, rootX, rootY, nextId: 0, rand, lastTouch: [], growthEvents: 0, heat: 1, species, limit: PLANT.cap, pollinations: 0,
+  };
+  for (const e of def.init) addEdge(plant, e.slice(), tick, r);
+  plant.nextId = Math.max(...def.init.flat()) + 1;
+  return plant;
 }
 
 function addVertex(p: Plant, id: number, near: number[], r: number, tick: number): void {
@@ -148,6 +180,7 @@ function addVertex(p: Plant, id: number, near: number[], r: number, tick: number
   p.lastTouch.push(0);
   p.anchored.push(s === 0 || p.rand() < PLANT.anchorChance);
   p.freed.push(false);
+  p.bloom.push(false);
   p.vborn.push(tick);
 }
 
@@ -175,7 +208,7 @@ function dropEdges(p: Plant, drop: (i: number) => boolean): void {
  */
 export function grow(p: Plant, v: number, tick: number, r: number, force = false): boolean {
   const lhs = p.rule.lhs;
-  if (p.ids.length + countFresh(p.rule) > PLANT.cap) return false;
+  if (p.ids.length + countFresh(p.rule) > (force ? PLANT.cap : Math.min(PLANT.cap, p.limit))) return false;
   // Candidate edges: those touching v, then those touching their vertices (enough for 1- and 2-edge rules).
   const near = new Set<number>();
   p.edges.forEach((e, i) => { if (e.includes(v)) near.add(i); });
@@ -274,9 +307,11 @@ export function relax(p: Plant, r: number, iterations: number): void {
  * Feeds the plants with the contact totals the GPU counted (indexed by global slot,
  * plant p owning slots p·cap … p·cap+cap−1). Returns how many plants grew.
  */
-export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: number, r: number): number {
+export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: number, r: number, calm = true): number {
   let grew = 0;
   for (const p of plants) {
+    const deg = degrees(p);
+    let blooms = p.bloom.reduce((a, b) => a + (b ? 1 : 0), 0);
     for (let s = 0; s < p.ids.length; s++) {
       if (p.freed[s]) continue;
       const total = touches[p.id * PLANT.cap + s] ?? 0;
@@ -286,6 +321,8 @@ export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: nu
         p.anchored[s] = true;
         p.cutAt.delete(s);
       }
+      // Well-fed tips flower, but only in calm weather.
+      if (calm && !p.bloom[s] && blooms < PLANT.maxBlooms && deg[s] === 1 && total - p.lastTouch[s] >= PLANT.hunger * PLANT.bloomFeed) { p.bloom[s] = true; blooms++; p.growthEvents++; }
       if (total - p.lastTouch[s] < PLANT.hunger) continue;
       p.lastTouch[s] = total;
       if (grow(p, p.ids[s], tick, r)) grew++;
@@ -371,13 +408,57 @@ export function markCutOff(p: Plant, tick: number): void {
  * Vertices left with no edges leave the plant (anchored ones are uprooted) and become free particles.
  * Fruit and pods keep their colour; wood turns into the colour the plant fed on. Returns where they are.
  */
-export function releaseOrphans(p: Plant): { x: number; y: number; colour: number }[] {
+function degrees(p: Plant): Uint16Array {
   const deg = new Uint16Array(p.ids.length);
   for (const e of p.edges) for (const v of e) deg[p.slot.get(v)!]++;
+  return deg;
+}
+
+/** Storms close every bloom. Returns true if any closed. */
+export function closeBlooms(p: Plant): boolean {
+  const any = p.bloom.some(Boolean);
+  p.bloom.fill(false);
+  return any;
+}
+
+/**
+ * A flyer carrying pollen of this plant's species (from another plant) touched vertex slot `s`:
+ * the plant may grow further, grows a few times right there (often fruit), and may drop a seed,
+ * which is returned as a new plant with id `seedId` (or null). Seeded by the plant's own random stream.
+ */
+export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: number | null): Plant | null {
+  if (p.freed[s]) return null;
+  p.pollinations++;
+  p.limit = Math.min(PLANT.cap, p.limit + PLANT.pollenGrowth);
+  const v = p.ids[s];
+  for (let k = 0; k < PLANT.burst; k++) {
+    const before = p.ids.length;
+    // Grow at the vertex if the rule matches there, else at its neighbours (a tip often can't match on its own).
+    const near = [v, ...new Set(p.edges.filter((e) => e.includes(v)).flat())];
+    if (!near.some((u) => grow(p, u, tick, r, true))) break;
+    for (let n = before; n < p.ids.length; n++) if (p.rand() < PLANT.burstFruit) p.colour[n] = FOOD;
+  }
+  p.bloom[s] = false;
+  if (seedId === null || p.rand() > PLANT.seedChance) return null;
+  const a = p.rand() * Math.PI * 2;
+  const d = PLANT.seedDrift[0] + p.rand() * (PLANT.seedDrift[1] - PLANT.seedDrift[0]);
+  const seed = newPlant(seedId, p.species, p.feed, wrap(p.xs[s] + Math.cos(a) * d), wrap(p.ys[s] + Math.sin(a) * d), rng(Math.floor(p.rand() * 2 ** 31)), r, tick);
+  grow(seed, seed.ids[0], tick, r, true);
+  relax(seed, r, 200);
+  seed.limit = seed.ids.length + PLANT.ownGrowth;
+  return seed;
+}
+
+/** A plant with every vertex gone. Its GPU slots can host a seed. */
+export const isDead = (p: Plant) => p.freed.every(Boolean);
+
+export function releaseOrphans(p: Plant): { x: number; y: number; colour: number }[] {
+  const deg = degrees(p);
   const out: { x: number; y: number; colour: number }[] = [];
   for (let s = 0; s < p.ids.length; s++) {
     if (p.freed[s] || deg[s] > 0) continue;
     p.freed[s] = true;
+    p.bloom[s] = false;
     p.anchored[s] = false;
     p.cutAt.delete(s);
     out.push({ x: p.xs[s], y: p.ys[s], colour: p.colour[s] === WOOD ? p.feed : p.colour[s] });
