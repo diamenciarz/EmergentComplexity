@@ -2,6 +2,8 @@ import { addBookmark, thumbnail } from '../../bookmarks/store';
 import { field, h, toast, whenVisible } from '../../ui/dom';
 import { href, replaceQuery } from '../../router';
 import { randomSeed, rng } from '../../lib/rng';
+import { interestingOnly, pagedSeeds, reroll, seedPageText } from '../../lib/interesting';
+import { interestingToggle, rerollToast } from '../../ui/interesting';
 import { getDevice } from '../../gpu/device';
 import { guideBox } from '../../learn/guide';
 import { attachFocus } from '../../ui/focus';
@@ -13,7 +15,7 @@ import { plot } from './plot';
 import {
   Behaviour, BEHAVIOUR_LABEL, classify, colormapLut, COLORMAPS, ConvSim, creatureParams, decodeCells, fmtNum, growth, InitKind,
   kernelShell, LeniaParams, leniaFromQuery, leniaInit, leniaKernel, leniaRule, leniaToQuery, mean, Mode, NEURAL_PRESETS,
-  KERNEL_FAMILIES, KernelFamily, NeuralParams, neuralFromQuery, neuralInit, neuralRule, neuralToQuery, paintDisc, parseRings, peak, randomKernel, Rule, stamp,
+  KERNEL_FAMILIES, KernelFamily, NeuralParams, neuralFromQuery, quickNeuralBehaviour, neuralInit, neuralRule, neuralToQuery, paintDisc, parseRings, peak, randomKernel, Rule, stamp,
 } from './model';
 
 const SIZES = [64, 128, 256, 512, 1024];
@@ -498,6 +500,14 @@ export function mountConvExplorer(root: HTMLElement, q: URLSearchParams, mode: M
     if (match >= 0) { presetSel.value = String(match); presetNote.textContent = NEURAL_PRESETS[match].note; }
 
     const setKernel = (k: number[]) => { np.kernel = k; clearPreset(); editor.render(); act.render(); ruleChanged(); };
+    /** A random kernel from `family`, re-rolled until it keeps changing with the current activation (when "Interesting only" is on). */
+    const randomInteresting = (family: KernelFamily) => {
+      const r = reroll(() => randomKernel(rng(randomSeed()), family), (k) => {
+        try { return quickNeuralBehaviour(k, np.act, np.seed) === 'active'; } catch { return true; }
+      }, 200, 700);
+      rerollToast(r, 'kernel');
+      setKernel(r.value);
+    };
     return {
       render: () => { editor.render(); act.render(); showDensity(); },
       sections: [
@@ -514,9 +524,9 @@ export function mountConvExplorer(root: HTMLElement, q: URLSearchParams, mode: M
         h('section', {}, h('h3', {}, 'Preset'), presetSel, presetNote),
         h('section', {}, h('h3', {}, termLink('kernel', 'Kernel'), ' (3 × 3 weights)'), editor.el,
           h('div', { class: 'row' },
-            h('button', { class: 'btn primary', title: 'Corners and edges of opposite sign, like most presets: the likeliest to stay alive', onclick: () => setKernel(randomKernel(rng(randomSeed()), 'opposite')) }, 'Random'),
-            h('button', { class: 'btn', title: 'Random weights in [−1, 1] with the symmetry of a square', onclick: () => setKernel(randomKernel(rng(randomSeed()), 'symmetric')) }, 'Random symmetric'),
-            h('button', { class: 'btn', title: 'Nine independent random weights', onclick: () => setKernel(randomKernel(rng(randomSeed()), 'any')) }, 'Random, no symmetry'),
+            h('button', { class: 'btn primary', title: 'Corners and edges of opposite sign, like most presets: the likeliest to stay alive', onclick: () => randomInteresting('opposite') }, 'Random'),
+            h('button', { class: 'btn', title: 'Random weights in [−1, 1] with the symmetry of a square', onclick: () => randomInteresting('symmetric') }, 'Random symmetric'),
+            h('button', { class: 'btn', title: 'Nine independent random weights', onclick: () => randomInteresting('any') }, 'Random, no symmetry'),
             h('button', { class: 'btn', title: 'Flip the sign of every weight', onclick: () => setKernel(np.kernel.map((v) => -v)) }, 'Negate'))),
         h('section', {}, h('h3', {}, termLink('activation-function', 'Activation'), ' new value = f(x)'), act.el),
         h('section', {}, h('h3', {}, 'Start'), field('Starting grid', initSel), densityField),
@@ -625,15 +635,22 @@ export function mountConvGallery(root: HTMLElement, q: URLSearchParams): () => v
   famSel.value = family;
   famSel.addEventListener('change', () => { family = famSel.value as KernelFamily; page = 0; render(); });
   const pageLabel = h('span', { class: 'muted' });
+  const hiddenLabel = h('span', { class: 'muted' });
 
-  const render = () => {
+  const render = async () => {
     const id = ++gen;
     cleanups.splice(0).forEach((f) => f());
     replaceQuery('conv/gallery', new URLSearchParams({ act: String(actIdx), kind: family, page: String(page) }));
-    pageLabel.textContent = `Kernels ${page * PER_PAGE + 1}–${(page + 1) * PER_PAGE}`;
+    pageLabel.textContent = interestingOnly() ? `Page ${page + 1}` : `Kernels ${page * PER_PAGE + 1}–${(page + 1) * PER_PAGE}`;
     const act = ACTIVATIONS[actIdx].src;
-    grid.replaceChildren(...Array.from({ length: PER_PAGE }, (_, i) => {
-      const num = page * PER_PAGE + i + 1;
+    const fam = family;
+    const test = (num: number) => quickNeuralBehaviour(randomKernel(rng(num * 7919), fam), act, num) === 'active';
+    if (interestingOnly()) grid.replaceChildren(h('p', { class: 'muted' }, 'Looking for kernels that keep changing…'));
+    const res = await pagedSeeds(`conv-${actIdx}-${fam}`, test, page, PER_PAGE, () => id !== gen, (f) => { hiddenLabel.textContent = `checked ${f.scanned.toLocaleString()} kernels…`; }, 3000);
+    if (res.cancelled || id !== gen) return;
+    hiddenLabel.textContent = seedPageText(res, 'kernels');
+    if (!res.seeds.length) { grid.replaceChildren(h('p', { class: 'muted' }, `None of the first ${res.scanned.toLocaleString()} kernels keeps changing with this activation. Try another activation or kernel family, or untick “Interesting only”.`)); return; }
+    grid.replaceChildren(...res.seeds.map((num) => {
       const kernel = randomKernel(rng(num * 7919), family);
       const c = h('canvas', { class: 'thumb cv-thumb pixelated', width: 96, height: 96 });
       const sub = h('span', { class: 'tile-sub' }, 'waiting…');
@@ -652,10 +669,12 @@ export function mountConvGallery(root: HTMLElement, q: URLSearchParams): () => v
       h('div', { class: 'row' },
         h('button', { class: 'btn', onclick: () => { if (page > 0) { page--; render(); } } }, '←'), pageLabel,
         h('button', { class: 'btn', onclick: () => { page++; render(); } }, '→')),
+      interestingToggle(() => { page = 0; void render(); }, 'Hide kernels that die out, fill up or freeze (checked with a quick 48×48 run)'),
+      hiddenLabel,
       h('a', { class: 'btn', href: '#/conv' }, 'Explorer')),
     h('p', { class: 'muted legend-line' }, 'Each tile is one reproducible random 3×3 kernel run for 200 steps on a 96×96 grid from noise, with the activation chosen above, and labelled by what it is doing at the end. Most random kernels die out, fill up or boil as noise; the interesting ones are rare, as in every rule space in this app. Change the activation and the same kernels behave completely differently. Open one to see it at full size.'),
     grid));
-  render();
+  void render();
   return () => { gen++; cleanups.forEach((f) => f()); };
 }
 

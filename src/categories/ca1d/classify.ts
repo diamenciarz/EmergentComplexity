@@ -49,3 +49,11 @@ function shiftedEqual(a: Uint8Array, b: Uint8Array, s: number): boolean {
   for (let i = 0; i < n; i++) if (a[i] !== b[(((i - s) % n) + n) % n]) return false;
   return true;
 }
+
+/**
+ * For the "Interesting only" filter: uniform (class 1) and repetitive (class 2)
+ * rules are boring; irregular ones (classes 3 and 4) stay.
+ */
+export function isInteresting(spec: CASpec): boolean {
+  return classify(spec) === 'irregular';
+}

@@ -3,6 +3,8 @@ import { Player } from '../../ui/player';
 import { href, replaceQuery } from '../../router';
 import { termLink } from '../../learn/markup';
 import { Guide } from '../../learn/guide';
+import { reroll } from '../../lib/interesting';
+import { rerollToast } from '../../ui/interesting';
 import { plot } from '../conv/plot';
 import { paintRows, RGB } from '../machines/history';
 import { bigNumberInput, machineFrame } from '../machines/frame';
@@ -136,7 +138,11 @@ export function mountRegisterExplorer(root: HTMLElement, q: URLSearchParams): ()
         h('button', { class: 'btn icon', title: 'Previous program ([)', onclick: () => stepRule(-1) }, '◀'),
         codeInput,
         h('button', { class: 'btn icon', title: 'Next program (])', onclick: () => stepRule(1) }, '▶'),
-        h('button', { class: 'btn', title: 'Random program', onclick: () => { p.n = Math.floor(Math.random() * programCount(p.L)); go(); } }, '🎲'))),
+        h('button', { class: 'btn', title: 'Random program', onclick: () => {
+          const r = reroll(() => Math.floor(Math.random() * programCount(p.L)), (n) => registerSummary(n, p.L, SCAN_STEPS) === 'irregular');
+          rerollToast(r, 'program');
+          p.n = r.value; go();
+        } }, '🎲'))),
       REGISTER_NOTABLE.length ? h('div', {}, h('small', { class: 'hint' }, 'Notable:'), h('div', { class: 'chips' }, REGISTER_NOTABLE.map((x) =>
         h('a', { class: 'chip', title: x.note, href: href('register', { L: x.L, n: x.n, t: x.steps ?? 400 }) }, `${x.L}: ${x.n}`)))) : null),
     h('section', {},
@@ -177,6 +183,7 @@ export function mountRegisterGallery(root: HTMLElement, q: URLSearchParams): () 
     paint: (c, n) => paintRegister(c, runRegister(decodeProgram(n, L), steps), steps, { maxScale: 2 }),
     aspect: 1,
     classes: CLASSES,
+    boring: ['repeats', 'grows'],
     classify: (n) => registerSummary(n, L, SCAN_STEPS),
     scan: total <= 300_000 ? async (out, progress, cancelled) => {
       await chunked(total, (n) => { out[n] = CLASSES.findIndex((c) => c.key === registerSummary(n, L, SCAN_STEPS)); }, progress, cancelled);

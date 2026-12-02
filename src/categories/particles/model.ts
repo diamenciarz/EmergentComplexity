@@ -317,3 +317,42 @@ export function classifyMotion(speed: number, r: number): Motion {
   if (rel < 0.25) return 'jiggling';
   return 'moving';
 }
+
+// ------------------------------------------------- "Interesting only" filter
+
+/**
+ * How far a matrix is from symmetric, from 0 (i feels j exactly as j feels i,
+ * for every pair) to 1 (every pair pulls in opposite directions). Symmetric
+ * forces have an energy that friction can only lower, so those worlds always
+ * settle into still or jiggling clumps.
+ */
+export function asymmetry(m: number[], k: number): number {
+  let d = 0, s = 0;
+  for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) {
+    if (i === j) continue;
+    d += Math.abs(m[i * k + j] - m[j * k + i]);
+    s += Math.abs(m[i * k + j]);
+  }
+  return s ? d / (2 * s) : 0;
+}
+
+/** Below this asymmetry a matrix counts as near-symmetric (boring). */
+export const MIN_ASYMMETRY = 0.25;
+
+/** A short, small CPU run (250 particles, 300 steps, about 60 ms) classified by its final speed. */
+export function quickMotion(k: number, matrix: number[], n = 250, steps = 300): Motion {
+  const sim = new ParticleSim({ k, n, r: radiusFor(n, DEFAULTS.neighbours), friction: DEFAULTS.friction, force: DEFAULTS.force, beta: DEFAULTS.beta, seed: 1, matrix });
+  for (let s = 0; s < steps; s++) sim.step();
+  const m = motionStats(sim.p.vx, sim.p.vy);
+  return classifyMotion(m.speed, sim.params.r);
+}
+
+/**
+ * The Particle Life test: boring if the matrix is near-symmetric (skipped for
+ * one colour, which has no pairs, or when `allowSymmetric`), or if a quick run
+ * ends up frozen still.
+ */
+export function isInterestingMatrix(k: number, matrix: number[], allowSymmetric = false): boolean {
+  if (k > 1 && !allowSymmetric && asymmetry(matrix, k) < MIN_ASYMMETRY) return false;
+  return quickMotion(k, matrix) !== 'still';
+}

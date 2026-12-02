@@ -6,7 +6,9 @@ import { href, replaceQuery } from '../../router';
 import { randomSeed } from '../../lib/rng';
 import { Boundary, buildInit, CASpec, ecaEquivalents, Evolution, InitKind, ruleCount, ruleTable, tableSize } from './engine';
 import { evolveBatch } from './gpu';
-import { BEHAVIOUR_LABEL, classify } from './classify';
+import { BEHAVIOUR_LABEL, classify, isInteresting } from './classify';
+import { interestingOnly, reroll } from '../../lib/interesting';
+import { interestingToggle, rerollToast } from '../../ui/interesting';
 import { Guide, guideBox } from '../../learn/guide';
 import { termLink } from '../../learn/markup';
 
@@ -213,7 +215,11 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
         h('button', { class: 'btn icon', title: 'Previous rule ([)', onclick: () => { p.code = (p.code + max) % (max + 1); run(); } }, '◀'),
         codeInput,
         h('button', { class: 'btn icon', title: 'Next rule (])', onclick: () => { p.code = (p.code + 1) % (max + 1); run(); } }, '▶'),
-        h('button', { class: 'btn', title: 'Random rule', onclick: () => { p.code = Math.floor(Math.random() * (max + 1)); run(); } }, '🎲')),
+        h('button', { class: 'btn', title: 'Random rule', onclick: () => {
+          const r = reroll(() => Math.floor(Math.random() * (max + 1)), (c) => isInteresting(specOf(cfg, c)));
+          rerollToast(r);
+          p.code = r.value; run();
+        } }, '🎲')),
       h('small', { class: 'hint' }, `0 – ${max}. Notable: `), highlights),
     h('section', {},
       h('h3', {}, termLink('initial-condition', 'Initial condition')),
@@ -280,15 +286,20 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
     cleanups = [];
     const qs = new URLSearchParams({ init: state.init, filter: state.filter, t: String(state.steps) });
     replaceQuery(`${cfg.id}/gallery`, qs);
-    const list = codes();
+    const shown = codes();
+    // Asking for a boring class explicitly overrides the filter.
+    const filtering = interestingOnly() && state.filter !== 'uniform' && state.filter !== 'repetitive';
+    const list = filtering ? shown.filter((r) => isInteresting(specOf(cfg, r))) : shown;
+    const hidden = shown.length - list.length;
     const steps = state.steps;
     const boundary: Boundary = state.init === 'random' ? 'wrap' : 'infinite';
     const init = buildInit({ kind: state.init, pattern: '1', density: 0.5, seed: 1, width: state.init === 'random' ? 2 * steps + 1 : 0 }, cfg.k, cfg.r, steps, boundary);
-    count.textContent = `${list.length} rules · computing…`;
+    const n = `${list.length} rules${hidden ? ` (${hidden} boring hidden)` : ''}`;
+    count.textContent = `${n} · computing…`;
     // The whole rule space evolves in one batch (a single GPU dispatch when WebGPU is available).
     const res = await evolveBatch({ k: cfg.k, r: cfg.r, totalistic: cfg.totalistic }, list, init, steps, boundary);
     if (id !== renderId) return;
-    count.textContent = `${list.length} rules · ${res.backend === 'gpu' ? 'WebGPU' : 'CPU'} ${res.ms.toFixed(0)} ms`;
+    count.textContent = `${n} · ${res.backend === 'gpu' ? 'WebGPU' : 'CPU'} ${res.ms.toFixed(0)} ms`;
     grid.replaceChildren(...list.map((code, i) => {
       const c = h('canvas', { class: 'thumb' });
       const openQ = new URLSearchParams({ code: String(code), init: state.init });
@@ -317,6 +328,7 @@ export function mountCAGallery(root: HTMLElement, cfg: CAConfig, q: URLSearchPar
       field('Start from', select<InitKind>(state.init, [['single', 'Single cell'], ['random', 'Random row']], (v) => { state.init = v; render(); })),
       field('Show', select(state.filter, filters, (v) => { state.filter = v; render(); })),
       field('Steps', numberInput(state.steps, 10, 200, (v) => { state.steps = v; render(); })),
+      interestingToggle(() => void render()),
       field('Open', jump),
       count),
     h('p', { class: 'muted legend-line' },

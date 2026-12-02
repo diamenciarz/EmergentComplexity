@@ -228,6 +228,7 @@ export function mountTuringGallery(root: HTMLElement, q: URLSearchParams): () =>
     paint: (c, n) => paintHistory(c, runTM({ s, k, n }, steps), { palette: tapePalette(k), maxScale: 1 }),
     aspect: 1,
     classes: TM_CLASSES,
+    boring: ['confined', 'steady'],
     classify: (n) => { const [a, b] = tmWidths({ s, k, n }, SCAN_STEPS, scanScratch); return classifyWidths(a, b); },
     scan: total <= 3_000_000 ? async (out, progress, cancelled) => {
       if (await scanTMOnGpu(s, k, SCAN_STEPS, out, TM_CLASSES.map((c) => c.key))) { progress(total); return; }

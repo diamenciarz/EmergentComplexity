@@ -546,3 +546,9 @@ body.xp-open { overflow: hidden; }
 .alg-ladder-row.on { background: var(--surface-2); font-weight: 600; }
 .alg-bar { height: 10px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
 .alg-bar i { display: block; height: 100%; }
+
+/* "Interesting only" filter toggle */
+.interesting-toggle { display: inline-flex; gap: 4px; align-items: center; }
+.interesting-toggle .check { margin-bottom: 0; }
+.interesting-toggle .help-link { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid currentColor; font-size: 11px; opacity: 0.7; text-decoration: none; }
+.interesting-toggle .help-link:hover { opacity: 1; }
