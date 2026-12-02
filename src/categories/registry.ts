@@ -9,7 +9,17 @@ export interface Category {
   /** Size of the numbered rule space, if there is one. */
   space?: string;
   status: 'ready' | 'planned';
+  /** Learn topic that explains this category. */
+  learn?: string;
   mount?: (root: HTMLElement, route: Route) => () => void;
+}
+
+/** A family of programs; groups nest, and leaves are category ids. */
+export interface CategoryGroup {
+  id: string;
+  name: string;
+  blurb: string;
+  children: (CategoryGroup | string)[];
 }
 
 export const ECA: CAConfig = {
@@ -29,6 +39,17 @@ export const ECA: CAConfig = {
     { code: 184, note: 'Traffic flow' },
     { code: 150, note: 'Additive, nested' },
   ],
+  crumbs: ['Cellular automata', 'One-dimensional', 'Elementary'],
+  guide: {
+    intro: 'Each row is a moment in time; the next row is computed from the one above. A cell’s new colour depends on itself and its two neighbours, using the 8-case table shown under the title. That table *is* the rule, and its 8 bits make the [[rule-number]].',
+    tries: [
+      { label: 'Rule 30 from one cell: randomness from nothing', href: '#/eca?code=30' },
+      { label: 'Rule 90: a nested (fractal) pattern', href: '#/eca?code=90' },
+      { label: 'Rule 110 from a random row: moving structures', href: '#/eca?code=110&init=random&t=300' },
+      { label: 'Rule 184: traffic jams forming and dissolving', href: '#/eca?code=184&init=random&d=0.45&t=200' },
+    ],
+    learn: [{ label: 'Rule numbers', topic: 'eca' }, { label: 'Four kinds of behaviour', topic: 'classes' }],
+  },
 };
 
 export const TCA3: CAConfig = {
@@ -46,6 +67,16 @@ export const TCA3: CAConfig = {
     { code: 177, note: 'Worth a look' },
     { code: 1329, note: 'Worth a look' },
   ],
+  crumbs: ['Cellular automata', 'One-dimensional', 'Three-colour totalistic'],
+  guide: {
+    intro: 'Three colours (white, orange, dark). Each cell adds up the colours of itself and its two neighbours (0 to 6) and looks up the new colour for that sum. The 7 lookups are the digits of the [[code]] in base 3.',
+    tries: [
+      { label: 'Code 1599 for 1,500 steps: a very long transient', href: '#/tca3?code=1599&t=1500' },
+      { label: 'Step through codes with [ and ] and watch the icon change', href: '#/tca3?code=1000' },
+      { label: 'All 2,187 codes, irregular ones only', href: '#/tca3/gallery?filter=irregular' },
+    ],
+    learn: [{ label: 'Totalistic rules', topic: 'totalistic' }],
+  },
 };
 
 const ca = (cfg: CAConfig) => (root: HTMLElement, route: Route) =>
@@ -58,6 +89,7 @@ export const CATEGORIES: Category[] = [
     blurb: 'A row of black and white cells; each cell’s next colour depends on itself and its two neighbours. 256 possible rules, from trivial to rule 30’s randomness and rule 110’s universality.',
     space: '256 rules',
     status: 'ready',
+    learn: 'eca',
     mount: ca(ECA),
   },
   {
@@ -66,6 +98,7 @@ export const CATEGORIES: Category[] = [
     blurb: 'Three colours, where the new colour depends only on the sum of the three cells above. A bigger space with the same mix of behaviours.',
     space: '2,187 codes',
     status: 'ready',
+    learn: 'totalistic',
     mount: ca(TCA3),
   },
   {
@@ -74,8 +107,10 @@ export const CATEGORIES: Category[] = [
     blurb: 'Wolfram-model rewriting: a rule repeatedly replaces small patterns of relations among abstract points. Space-like structures can emerge from nothing but self-loops.',
     space: 'curated + random by signature',
     status: 'ready',
+    learn: 'hypergraphs',
     mount: (root, route) => (route.path[1] === 'gallery' ? mountHypergraphGallery(root, route.query) : mountHypergraphExplorer(root, route.query)),
   },
+  { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
   { id: 'turing', name: 'Turing machines', blurb: 'A head with a few states moving on a tape of cells. Numbered by state and colour count.', space: '4,096 (2 states, 2 colours)', status: 'planned' },
   { id: 'mobile', name: 'Mobile automata', blurb: 'Like cellular automata, but only one active cell is updated at each step.', status: 'planned' },
   { id: 'substitution', name: 'Substitution systems', blurb: 'Each element is replaced by a block of new elements every step, giving nested patterns.', status: 'planned' },
@@ -84,6 +119,57 @@ export const CATEGORIES: Category[] = [
   { id: 'register', name: 'Register machines', blurb: 'A few registers holding integers, a tiny program of increments and decrement-jumps.', status: 'planned' },
 ];
 
+/**
+ * The index, organised as families and sub-families. To add a program, add a
+ * Category above and put its id in the right place here (new groups are fine).
+ */
+export const TREE: CategoryGroup[] = [
+  {
+    id: 'cellular',
+    name: 'Cellular automata',
+    blurb: 'A grid of cells that all update at once, each looking only at its neighbours.',
+    children: [
+      { id: 'ca1d', name: 'One-dimensional', blurb: 'A single row of cells; time runs down the page.', children: ['eca', 'tca3'] },
+      { id: 'ca2d', name: 'Two-dimensional', blurb: 'A flat grid of cells; time is animation.', children: ['life'] },
+      { id: 'ca-variants', name: 'Variants', blurb: 'Relaxing the “everyone updates at once” assumption.', children: ['mobile'] },
+    ],
+  },
+  {
+    id: 'rewriting',
+    name: 'Rewriting systems',
+    blurb: 'Programs that repeatedly replace pieces of a structure with other pieces.',
+    children: [
+      { id: 'graphs', name: 'Graphs and hypergraphs', blurb: 'Rewriting networks of relations, where space itself can emerge.', children: ['hypergraph'] },
+      { id: 'strings', name: 'Strings and sequences', blurb: 'Rewriting rows of symbols.', children: ['substitution', 'tag', 'multiway'] },
+    ],
+  },
+  {
+    id: 'machines',
+    name: 'Machines',
+    blurb: 'Programs with an explicit head or registers, closest to ordinary computers.',
+    children: ['turing', 'register'],
+  },
+];
+
 export function category(id: string): Category | undefined {
   return CATEGORIES.find((c) => c.id === id);
+}
+
+export function isGroup(x: CategoryGroup | string): x is CategoryGroup {
+  return typeof x !== 'string';
+}
+
+/** The chain of groups leading to a category, for breadcrumbs. */
+export function trail(id: string, groups: (CategoryGroup | string)[] = TREE, path: CategoryGroup[] = []): CategoryGroup[] | null {
+  for (const g of groups) {
+    if (!isGroup(g)) { if (g === id) return path; continue; }
+    const found = trail(id, g.children, [...path, g]);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** All category ids under a group, depth first. */
+export function leaves(g: CategoryGroup): string[] {
+  return g.children.flatMap((c) => (isGroup(c) ? leaves(c) : [c]));
 }

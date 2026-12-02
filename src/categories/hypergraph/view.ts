@@ -10,6 +10,8 @@ import { PRESETS } from './presets';
 import { Camera, GpuGraph } from './gpuGraph';
 import { estimateDimension } from './dimension';
 import { getDevice } from '../../gpu/device';
+import { guideBox } from '../../learn/guide';
+import { md, termLink } from '../../learn/markup';
 
 const MAX_EDGES = 6000;
 
@@ -58,7 +60,7 @@ export function mountHypergraphExplorer(root: HTMLElement, q: URLSearchParams): 
   const stats = h('div', { class: 'stats' });
   const dimBox = h('div', { class: 'dim-readout', title: 'Growth of graph-distance balls: V(r) ~ r^d' }, h('span', { class: 'dim-label' }, 'Estimated dimension'), h('strong', {}, '…'));
   const errorBox = h('div', { class: 'error', hidden: true });
-  const sigLabel = h('span', { class: 'tag' });
+  const sigLabel = h('a', { class: 'tag', href: '#/learn/signatures', title: 'Rule signature: how many edges of each arity the rule reads and writes. Click to learn more.' });
   const backendLabel = h('span', { class: 'perf' }, 'starting…');
   const busy = h('div', { class: 'busy', hidden: true }, 'Laying out…');
   wrap.append(busy);
@@ -69,7 +71,7 @@ export function mountHypergraphExplorer(root: HTMLElement, q: URLSearchParams): 
     dimTimer = window.setTimeout(() => {
       const est = estimateDimension(edges);
       dimBox.replaceChildren(
-        h('span', { class: 'dim-label' }, 'Estimated dimension'),
+        h('a', { class: 'dim-label', href: '#/learn/dimension' }, 'Estimated dimension ⓘ'),
         est ? h('strong', {}, `≈ ${est.dimension.toFixed(2)}`) : h('strong', {}, '—'),
         h('small', { class: 'muted' }, est ? `from ball growth, r = ${est.rMin}–${est.rMax}, ${est.samples} centres` : 'needs a bigger, more spread-out graph'),
       );
@@ -267,15 +269,25 @@ export function mountHypergraphExplorer(root: HTMLElement, q: URLSearchParams): 
   spinToggle.hidden = p.dims !== 3;
 
   const panel = h('aside', { class: 'panel' },
+    guideBox({
+      intro: 'The state is a set of relations ([[hyperedge|hyperedges]]) between numbered points. Each [[generation]], every non-overlapping place where the rule’s left side matches is replaced by its right side; letters that appear only on the right become new points. The picture is just a layout: only the connections are real.',
+      tries: [
+        { label: 'Press ▶ and watch a rule grow from two self-loops', href: '#/hypergraph?play=1' },
+        { label: 'Switch to 3D and turn on auto-rotate', href: '#/hypergraph?d=3' },
+        { label: 'Change one letter of the rule and press Run', href: '#/hypergraph' },
+        { label: 'Browse random rules with the same signature', href: '#/hypergraph/gallery' },
+      ],
+      learn: [{ label: 'Hypergraphs and rewriting', topic: 'hypergraphs' }, { label: 'Signatures', topic: 'signatures' }, { label: 'Dimension', topic: 'dimension' }],
+    }),
     h('section', {}, h('h3', {}, 'Preset'), presetSel, presetNote),
     h('section', {},
-      h('h3', {}, 'Rule ', sigLabel),
+      h('h3', {}, termLink('rule', 'Rule'), ' ', sigLabel),
       ruleInput,
       h('small', { class: 'hint' }, 'One rule per line. Variables only on the right become new vertices.'),
-      h('h3', {}, 'Initial state'),
+      h('h3', {}, termLink('initial-condition', 'Initial state')),
       initInput,
       h('div', { class: 'row' },
-        h('button', { class: 'btn', onclick: () => { try { initInput.value = formatEdges(minimalInit(parseRules(ruleInput.value))); void run(); } catch (e) { toast((e as Error).message); } } }, 'Self-loops'),
+        h('button', { class: 'btn', title: 'One self-loop per left-hand edge: the simplest state the rule can match', onclick: () => { try { initInput.value = formatEdges(minimalInit(parseRules(ruleInput.value))); void run(); } catch (e) { toast((e as Error).message); } } }, 'Self-loops'),
         h('button', { class: 'btn primary', onclick: () => void run() }, 'Run')),
       errorBox),
     h('section', {}, h('h3', {}, 'Evolution'), field('Generations', stepsInput, `Stops early past ${MAX_EDGES} edges or when nothing matches`)),
@@ -289,7 +301,7 @@ export function mountHypergraphExplorer(root: HTMLElement, q: URLSearchParams): 
 
   const stage = h('section', { class: 'stage' },
     h('div', { class: 'stage-head' },
-      h('div', {}, h('h2', {}, 'Spatial hypergraph'), stats, backendLabel),
+      h('div', {}, h('div', { class: 'crumbs' }, 'Rewriting systems › Graphs and hypergraphs'), h('h2', {}, 'Spatial hypergraph'), stats, backendLabel),
       dimBox,
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', onclick: save }, '★ Bookmark'),
@@ -431,7 +443,7 @@ export function mountHypergraphGallery(root: HTMLElement, q: URLSearchParams): (
       h('button', { class: 'btn', onclick: () => { state.page++; renderRandom(); } }, 'Next ▶'),
       h('button', { class: 'btn', onclick: () => { state.page = Math.floor(randomSeed() / PER_PAGE); renderRandom(); } }, '🎲 Jump'),
       pageLabel),
-    h('p', { class: 'muted' }, 'Each tile is a reproducible random rule with this signature (counts and arities of edges on each side), run from self-loops. Many die out or stay trivial; the interesting ones are worth bookmarking.'),
+    h('p', { class: 'muted' }, md('Each tile is a reproducible random rule with this [[signature]]: `2₂ → 3₂` means two edges of [[arity]] 2 on the left become three on the right. Each runs from self-loops. Many stay trivial; the interesting ones are worth bookmarking. [What is a signature?](#/learn/signatures)')),
     randomGrid));
   renderRandom();
   return () => cleanups.forEach((c) => c());
