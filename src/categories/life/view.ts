@@ -510,9 +510,22 @@ export function mountLifeExplorer(root: HTMLElement, q: URLSearchParams): () => 
 
 const CLASSES: { key: LifeBehaviour; label: string }[] = (['dies', 'still', 'periodic', 'sparse', 'chaotic', 'dense'] as LifeBehaviour[]).map((key) => ({ key, label: LIFE_LABEL[key] }));
 
+/** classifyRule with a small cache, since galleries classify and then paint the same rules. */
+const classified = new Map<string, ReturnType<typeof classifyRule>>();
+function classifyCached(r: LifeRule): ReturnType<typeof classifyRule> {
+  const key = formatRule(r);
+  let v = classified.get(key);
+  if (!v) {
+    v = classifyRule(r);
+    if (classified.size > 3000) classified.delete(classified.keys().next().value!);
+    classified.set(key, v);
+  }
+  return v;
+}
+
 /** Runs a soup through a rule on a small grid and paints the final state. */
 export function paintRuleThumb(c: HTMLCanvasElement, r: LifeRule): LifeBehaviour {
-  const { kind, sim } = classifyRule(r);
+  const { kind, sim } = classifyCached(r);
   paintCells(c, sim.a, sim.n, r.states, 'age', false);
   setExpander(c, (w, hh) => {
     const big = h('canvas', { class: 'pixelated', style: { width: `${Math.min(w, hh)}px`, height: `${Math.min(w, hh)}px` } });
@@ -558,27 +571,35 @@ export function mountLifeGallery(root: HTMLElement, q: URLSearchParams): () => v
   const cpuScan = async (out: Uint8Array, progress: (d: number) => void, cancelled: () => boolean) => {
     await chunked(total, (i) => { out[i] = CLASSES.findIndex((c) => c.key === classifyRule(ruleFromNumber(i, nb)).kind); }, progress, cancelled);
   };
-  return mountSpaceGallery(root, {
-    path: 'life/gallery',
-    base: { space },
-    title: 'Life-like rules',
-    total,
-    toolbar,
-    intro: h('p', { class: 'muted' }, `Every two-state rule for the ${nb === 'vn' ? 'von Neumann (4-cell)' : 'Moore (8-cell)'} neighbourhood, numbered as birth bits + 2^${NBHD_SIZE[nb] + 1} × survival bits, each shown 300 steps after a random soup. Rules with B0 make empty space flash on and off. `, h('a', { href: '#/learn/life' }, 'About Life-like automata')),
-    pageSize: 60,
-    paint: (c, i) => { paintRuleThumb(c, ruleFromNumber(i, nb)); },
-    classify: (i) => classifyRule(ruleFromNumber(i, nb)).kind,
-    classes: CLASSES,
-    scan: async (out, progress, cancelled) => {
-      const dev = await getDevice();
-      if (dev) {
-        try { await scanLifeOnGpu(dev, nb, out, progress, cancelled); return; } catch (e) { console.warn('GPU scan failed, using the CPU', e); }
-      }
-      await cpuScan(out, progress, cancelled);
-    },
-    scanKey: `life-${nb}`,
-    open: (i) => openRule(ruleFromNumber(i, nb)),
-    label: (i) => formatRule(ruleFromNumber(i, nb)),
-    aspect: 1,
-  }, q);
+  let cleanup = () => {};
+  let gone = false;
+  void getDevice().then((dev) => {
+    if (gone) return;
+    cleanup = mountSpaceGallery(root, {
+      path: 'life/gallery',
+      base: { space },
+      title: 'Life-like rules',
+      total,
+      toolbar,
+      intro: h('p', { class: 'muted' }, `Every two-state rule for the ${nb === 'vn' ? 'von Neumann (4-cell)' : 'Moore (8-cell)'} neighbourhood, numbered as birth bits + 2^${NBHD_SIZE[nb] + 1} × survival bits, each shown 300 steps after a random soup. Rules with B0 make empty space flash on and off. `, h('a', { href: '#/learn/life' }, 'About Life-like automata')),
+      pageSize: 60,
+      paint: (c, i) => { paintRuleThumb(c, ruleFromNumber(i, nb)); },
+      classify: (i) => classifyCached(ruleFromNumber(i, nb)).kind,
+      classes: CLASSES,
+      boring: ['dies', 'still', 'periodic'],
+      // Sorting all 262,144 Moore rules takes a GPU; without one only the 1,024 von Neumann rules can be scanned.
+      scan: dev || nb === 'vn' ? async (out, progress, cancelled) => {
+        if (dev) {
+          try { await scanLifeOnGpu(dev, nb, out, progress, cancelled); return; } catch (e) { console.warn('GPU scan failed, using the CPU', e); }
+        }
+        await cpuScan(out, progress, cancelled);
+      } : undefined,
+      scanOnDemand: nb === 'moore',
+      scanKey: `life-${nb}`,
+      open: (i) => openRule(ruleFromNumber(i, nb)),
+      label: (i) => formatRule(ruleFromNumber(i, nb)),
+      aspect: 1,
+    }, q);
+  });
+  return () => { gone = true; cleanup(); };
 }
