@@ -21,7 +21,7 @@ function remember(on: boolean): void {
   try { sessionStorage.setItem(KEY, on ? '1' : '0'); } catch { /* ignore */ }
 }
 
-async function setScreenFullscreen(on: boolean): Promise<void> {
+export async function setScreenFullscreen(on: boolean): Promise<void> {
   try {
     if (isDesktop()) {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');

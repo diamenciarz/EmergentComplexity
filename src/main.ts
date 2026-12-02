@@ -64,7 +64,7 @@ function navGroup(g: CategoryGroup, depth: number, link: LinkFn): HTMLElement[] 
   for (const c of g.children) {
     if (isGroup(c)) { out.push(...navGroup(c, depth + 1, link)); continue; }
     const cat = category(c);
-    if (cat?.status === 'ready') out.push(h('div', { class: 'nav-cat' }, link(cat.id, shortName(cat)), link(`${cat.id}/gallery`, 'Browse rules', 'sub')));
+    if (cat?.status === 'ready') out.push(h('div', { class: 'nav-cat' }, link(cat.id, shortName(cat)), cat.gallery === false ? null : link(`${cat.id}/gallery`, 'Browse rules', 'sub')));
   }
   return out;
 }
@@ -81,8 +81,8 @@ function card(c: Category): HTMLElement {
   ];
   return c.status === 'ready'
     ? h('div', { class: 'card' }, ...body, h('div', { class: 'row' },
-        h('a', { class: 'btn primary', href: href(c.id) }, 'Explore'),
-        h('a', { class: 'btn', href: href(`${c.id}/gallery`) }, 'Browse rules'),
+        h('a', { class: 'btn primary', href: href(c.id) }, c.action ?? 'Explore'),
+        c.gallery === false ? null : h('a', { class: 'btn', href: href(`${c.id}/gallery`) }, 'Browse rules'),
         c.learn ? h('a', { class: 'btn ghost', href: `#/learn/${c.learn}` }, 'Learn') : null))
     : h('div', { class: 'card planned' }, ...body);
 }

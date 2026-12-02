@@ -1,5 +1,6 @@
 import { ECA, TCA3 } from '../categories/registry';
 import { forceCurveWidget, motifDemos, oneColourDemo, symmetryDemo } from './particles';
+import { seasonWidget } from './game';
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
@@ -21,7 +22,7 @@ export interface Topic {
   title: string;
   summary: string;
   /** Section on the Learn index. */
-  section: 'Foundations' | 'Cellular automata' | 'Hypergraphs' | 'Particle systems' | 'Big ideas';
+  section: 'Foundations' | 'Cellular automata' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Big ideas';
   blocks: Block[];
 }
 
@@ -292,6 +293,36 @@ export const TOPICS: Topic[] = [
         { label: 'Press Transpose on any matrix', href: '#/particle-life', note: 'chasers become fleers: does the motion reverse?' },
       ] },
       { note: 'Found something alive-looking? Bookmark it: the bookmark stores the matrix, the parameters and the seed of the starting positions, so it replays exactly. With WebGPU on, the runs are not bit-for-bit identical between machines, but they start from the same positions.' },
+    ],
+  },
+  {
+    id: 'swarm-pilot',
+    section: 'Games',
+    title: 'Swarm Pilot: a game where the enemies are emergent',
+    summary: 'How a Particle Life world becomes a game: roles for colours, the ship as a particle, seasons, respawning and seeds.',
+    blocks: [
+      'Most games animate their creatures by hand: a sprite sheet, a path to follow, a script for when to attack. [Swarm Pilot](#/swarm-pilot) has none of that. Its world is a [[particle-life|Particle Life]] simulation of fourteen thousand dots on the GPU, and every swarm that hunts you, every clump of food that drifts away, is [[emergence|emergent]] behaviour of one [[attraction-matrix]].',
+      { h: 'Colours with jobs' },
+      { list: [
+        '**Red** is the hazard. A red dot that touches the ship bites a piece out of the hull.',
+        '**Green** is food. Flying into it scores and slowly repairs the hull.',
+        '**Yellow** is ammo. Touching it loads it; Space fires it back out.',
+        '**Blue and purple** are wildlife. They do nothing to you, but they push and pull the other colours, so they shape where food and hazards gather.',
+      ] },
+      { h: 'The ship is a particle too' },
+      'The ship takes part in the simulation as one extra, strong particle with a longer reach. Each colour has one more number: how it reacts to the ship (the ▲ column below). If red’s number is positive, red swarms *hunt* you; if it is negative they shy away. Bullets are particles of the ammo colour, so the rest of the world reacts to them through the ammo column of the matrix: a shot can scatter a swarm, or drag one along behind it.',
+      { h: 'Seasons' },
+      'Every map has two matrices, a calm one and a stormy one, and the world drifts between them. In a storm red is pulled towards green and towards you, and green flees red, so food gets guarded by swarms. In calm weather red loses interest and food clumps up. Every entry also wobbles a little on its own slow cycle, so each calm spell looks a bit different. The **danger level** follows two slow waves of different lengths added together, and the panel at the top right of the game shows it with a forecast: often the best move is to hide until a storm passes.',
+      { widget: () => seasonWidget() },
+      { h: 'Keeping the world full' },
+      'Whenever a dot is eaten or shot, it reappears at once somewhere out of sight, so each colour always has the same number of particles and the world never runs dry. Where it reappears is a hash of the map seed, the step number and its slot, so even respawning is part of the deterministic program.',
+      { h: 'One seed, one map' },
+      'The [[seed]] fixes everything about a map: the starting positions, both matrices, the ship column, the wobble of every entry, the season waves and where the ship starts. Bookmark a map you like and it comes back with the same weather at the same times. (Your flying changes what the dots do, and the GPU adds tiny rounding differences between machines, so two runs drift apart in the details; the map and its seasons stay the same.)',
+      { tryit: [
+        { label: 'Play a random map', href: '#/swarm-pilot' },
+        { label: 'Play map 1234', href: '#/swarm-pilot?seed=1234' },
+        { label: 'How Particle Life works', href: '#/learn/particle-life' },
+      ] },
     ],
   },
   {

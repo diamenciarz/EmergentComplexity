@@ -1,0 +1,504 @@
+import { addBookmark, thumbnail } from '../../bookmarks/store';
+import { h, toast } from '../../ui/dom';
+import { replaceQuery } from '../../router';
+import { randomSeed } from '../../lib/rng';
+import { getDevice } from '../../gpu/device';
+import { isDesktop } from '../../desktop/updater';
+import { setScreenFullscreen } from '../../ui/focus';
+import { css, initParticles, PALETTE } from '../particles/model';
+import { Counters, GameGpu, GpuBullet } from './gpu';
+import {
+  AMMO, applyContacts, Bullet, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
+  seasonName, seedFromQuery, startTick, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
+} from './world';
+
+const BG: [number, number, number] = [0.025, 0.03, 0.045];
+/** Ticks the world runs before the player can launch, so the first organisms have formed. */
+const WARMUP = 300;
+const FORECAST_SECONDS = 180;
+
+type Phase = 'loading' | 'ready' | 'playing' | 'paused' | 'over';
+
+const bestKey = (seed: number) => `swarm-pilot.best.${seed}`;
+function loadBest(seed: number): number {
+  try { return Number(localStorage.getItem(bestKey(seed))) || 0; } catch { return 0; }
+}
+function saveBest(seed: number, v: number): void {
+  try { localStorage.setItem(bestKey(seed), String(v)); } catch { /* ignore */ }
+}
+
+const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+const rgba = (i: number, a: number) => `rgba(${PALETTE[i].join(',')},${a})`;
+
+export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
+  let disposed = false;
+  let seed = seedFromQuery(q) ?? randomSeed();
+  let world: WorldSpec = makeWorld(seed);
+  let ship: Ship = newShip(world);
+  let bullets: Bullet[] = [];
+  let tick = 0;
+  let playTicks = 0;
+  let phase: Phase = 'loading';
+  let gpu: GameGpu | null = null;
+  let last: Counters | null = null;
+  let nextUid = 1;
+  let zoom = 3.2;
+  let raf = 0;
+  let acc = 0;
+  let prevT = 0;
+  let generation = 0;
+  let flash = 0;
+  const keys = new Set<string>();
+  const forces = { matrix: new Array(world.k * world.k).fill(0), ship: new Array(world.k).fill(0) };
+
+  // ------------------------------------------------------------------ DOM
+  const canvas = h('canvas', { class: 'sp-canvas' });
+  const hud = h('canvas', { class: 'sp-hud' });
+  const overlay = h('div', { class: 'sp-overlay' });
+  const debugBox = h('pre', { class: 'sp-debug', hidden: true });
+  const stage = h('div', { class: 'sp-stage', tabIndex: 0 }, canvas, hud, debugBox, overlay);
+  const seedIn = h('input', { type: 'text', class: 'sp-seed', value: String(seed), title: 'Map seed: the same seed always gives the same map and the same seasons', inputMode: 'numeric' });
+  seedIn.addEventListener('change', () => { const s = seedFromQuery(new URLSearchParams({ seed: seedIn.value })); if (s !== null) loadMap(s); else seedIn.value = String(seed); });
+  const focusBtn = h('button', { class: 'btn', title: 'Fill the screen (F)', onclick: () => toggleFocus() }, '⛶ Focus');
+  const bar = h('div', { class: 'sp-bar' },
+    h('h2', {}, 'Swarm Pilot'),
+    h('label', { class: 'sp-seed-label' }, 'Map ', seedIn),
+    h('button', { class: 'btn', title: 'A new random map (N)', onclick: () => loadMap(randomSeed()) }, '🎲 New map'),
+    h('button', { class: 'btn', title: 'Start this map again (R)', onclick: () => loadMap(seed) }, '↺ Restart'),
+    h('button', { class: 'btn', title: 'Save this map to Bookmarks', onclick: () => bookmark() }, '★ Bookmark'),
+    h('span', { class: 'sp-spacer' }),
+    h('a', { class: 'btn ghost', href: '#/learn/swarm-pilot' }, 'How it works'),
+    focusBtn);
+  const page = h('div', { class: 'sp-page' }, bar, stage);
+  root.append(page);
+
+  // ------------------------------------------------------------ overlays
+  const legend = () => h('div', { class: 'sp-legend' },
+    h('div', {}, h('i', { style: { background: css(HAZARD) } }), h('b', {}, 'Red'), ' bites. Each touch costs hull.'),
+    h('div', {}, h('i', { style: { background: css(FOOD) } }), h('b', {}, 'Green'), ' is food: score, and it patches the hull.'),
+    h('div', {}, h('i', { style: { background: css(AMMO) } }), h('b', {}, 'Yellow'), ' is ammo. Fire it back out with Space.'),
+    h('div', {}, h('i', { style: { background: css(3) } }), h('i', { style: { background: css(4) } }), h('b', {}, 'Blue, purple'), ' are wildlife, harmless.'));
+  const keysHelp = () => h('p', { class: 'sp-keys' }, h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'D'), ' or arrows to fly, ', h('kbd', {}, 'S'), ' to brake, ', h('kbd', {}, 'Space'), ' to shoot, ', h('kbd', {}, 'P'), ' pause, ', h('kbd', {}, 'R'), ' restart, ', h('kbd', {}, 'N'), ' new map, mouse wheel to zoom, ', h('kbd', {}, '`'), ' developer stats.');
+
+  const showOverlay = () => {
+    overlay.hidden = phase === 'playing';
+    if (phase === 'playing') return;
+    if (phase === 'loading') { overlay.replaceChildren(h('div', { class: 'sp-card' }, h('h3', {}, `Map ${seed}`), h('p', {}, 'Letting the first organisms form…'))); return; }
+    if (phase === 'ready') {
+      const d = danger(world, tick);
+      overlay.replaceChildren(h('div', { class: 'sp-card' },
+        h('h3', {}, `Map ${seed}`),
+        h('h1', {}, 'Swarm Pilot'),
+        h('p', {}, 'Every creature here is a swarm of Particle Life dots. Nothing is scripted: the hunting, fleeing and clumping all come from one attraction matrix, and the weather slowly changes it. Collect green, dodge red, and wait out the storms.'),
+        legend(),
+        h('p', {}, `Season at launch: ${seasonName(d)}.`),
+        keysHelp(),
+        h('button', { class: 'btn primary', onclick: () => launch() }, 'Launch (Enter)')));
+      return;
+    }
+    if (phase === 'paused') {
+      overlay.replaceChildren(h('div', { class: 'sp-card' }, h('h1', {}, 'Paused'), legend(), keysHelp(), h('button', { class: 'btn primary', onclick: () => setPhase('playing') }, 'Resume (P)')));
+      return;
+    }
+    const best = loadBest(seed);
+    overlay.replaceChildren(h('div', { class: 'sp-card' },
+      h('h1', {}, 'Hull breached'),
+      h('p', {}, `You collected ${ship.food} food, shot ${ship.kills} hazards and lasted ${mmss(playTicks / TICKS_PER_SECOND)}.`),
+      h('p', {}, ship.food >= best && ship.food > 0 ? `New best for map ${seed}!` : `Best on map ${seed}: ${best} food.`),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', onclick: () => loadMap(seed) }, 'Retry this map (R)'),
+        h('button', { class: 'btn', onclick: () => loadMap(randomSeed()) }, 'New map (N)'))));
+  };
+  const setPhase = (p: Phase) => { phase = p; showOverlay(); if (p === 'playing') stage.focus(); };
+
+  // --------------------------------------------------------------- maps
+  async function loadMap(s: number): Promise<void> {
+    const gen = ++generation;
+    seed = s;
+    seedIn.value = String(s);
+    replaceQuery('swarm-pilot', new URLSearchParams({ seed: String(s) }));
+    world = makeWorld(s);
+    ship = newShip(world);
+    bullets = [];
+    const t0 = startTick(world);
+    tick = t0 - WARMUP;
+    playTicks = 0;
+    last = null;
+    nextUid = 1;
+    setPhase('loading');
+    if (!gpu) return;
+    gpu.load(initParticles(world.n, world.k, s), world);
+    // Run the warm-up in chunks so the page stays responsive on slow adapters.
+    while (tick < t0) {
+      const n = Math.min(30, t0 - tick);
+      upload(false);
+      gpu.step(n);
+      tick += n;
+      await gpu.readCounters();
+      if (disposed || gen !== generation) return;
+    }
+    last = await gpu.readCounters();
+    if (disposed || gen !== generation) return;
+    setPhase('ready');
+  }
+
+  const launch = () => {
+    if (phase !== 'ready') return;
+    setPhase('playing');
+  };
+
+  const freeSlot = (): number => {
+    const used = new Set(bullets.map((b) => b.id));
+    for (let i = 0; i < MAX_BULLETS; i++) if (!used.has(i)) return i;
+    return -1;
+  };
+
+  const upload = (alive: boolean) => {
+    if (!gpu) return;
+    forcesAt(world, tick, forces);
+    const gb: GpuBullet[] = bullets.map((b) => ({ x: b.x, y: b.y, slot: b.id, uid: b.uid }));
+    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion());
+  };
+
+  /** Respawned particles go further away than the visible area, so nothing pops into view. */
+  const exclusion = () => {
+    const w = hud.clientWidth || 800, hh = hud.clientHeight || 600;
+    const base = Math.min(w, hh) * zoom;
+    return Math.min(0.42, (0.5 * Math.hypot(w, hh)) / base + 0.03);
+  };
+
+  // ---------------------------------------------------------------- input
+  const controls = (): Controls => ({
+    thrust: keys.has('w') || keys.has('arrowup'),
+    reverse: keys.has('s') || keys.has('arrowdown'),
+    left: keys.has('a') || keys.has('arrowleft'),
+    right: keys.has('d') || keys.has('arrowright'),
+    fire: keys.has(' '),
+  });
+  const typing = (e: KeyboardEvent) => !!(e.target as HTMLElement).closest?.('input,select,textarea,[contenteditable]');
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+    const k = e.key.toLowerCase();
+    if (['w', 'a', 's', 'd', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); }
+    if (e.repeat) return;
+    if (k === 'enter') { if (phase === 'ready') launch(); else if (phase === 'over') void loadMap(seed); }
+    else if (k === 'p') { if (phase === 'playing') setPhase('paused'); else if (phase === 'paused') setPhase('playing'); }
+    else if (k === 'r') void loadMap(seed);
+    else if (k === 'n') void loadMap(randomSeed());
+    else if (k === 'f') toggleFocus();
+    else if (k === '`' || e.key === 'F3') { e.preventDefault(); toggleDebug(); }
+    else if (k === 'escape' && focused) toggleFocus();
+  };
+  const onKeyUp = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
+  const onBlur = () => { keys.clear(); if (phase === 'playing') setPhase('paused'); };
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(1.5, Math.min(9, zoom * Math.exp(-e.deltaY * 0.0015))); }, { passive: false });
+
+  let focused = false;
+  const toggleFocus = () => {
+    focused = !focused;
+    page.classList.toggle('focused', focused);
+    document.body.classList.toggle('focus-mode', focused);
+    focusBtn.textContent = focused ? '✕ Leave focus' : '⛶ Focus';
+    if (isDesktop()) void setScreenFullscreen(focused);
+  };
+
+  const bookmark = () => {
+    if (gpu) gpu.draw(camera(), BG);
+    addBookmark({ category: 'swarm-pilot', title: `Swarm Pilot map ${seed}`, query: `seed=${seed}`, thumb: thumbnail(canvas) });
+    toast('Map bookmarked');
+  };
+
+  // ------------------------------------------------------------ debug mode
+  /** Developer overlay: where the frame time goes, per GPU stage and per kind of interaction. */
+  let debugOn = false;
+  const perf = { fps: 0, frameMs: 0, jsMs: 0, ticksPerSec: 0, readMs: 0, drainMs: 0, lastText: 0 };
+  const toggleDebug = () => {
+    debugOn = !debugOn;
+    debugBox.hidden = !debugOn;
+    if (gpu) gpu.profiling = debugOn;
+  };
+  const ease = (old: number, v: number) => (old ? old * 0.9 + v * 0.1 : v);
+  const updateDebug = (now: number) => {
+    if (!debugOn || !gpu || now - perf.lastText < 250) return;
+    perf.lastText = now;
+    void gpu.drain().then((ms) => { perf.drainMs = ease(perf.drainMs, ms); });
+    const n = world.n, cells = gpu.gridCells, perCell = n / cells;
+    const pairChecks = n * 9 * perCell;
+    const inReach = n * Math.PI * (world.r * world.r);
+    const shipReach = n * Math.PI * (SHIP.reach * world.r) ** 2;
+    const t = gpu.lastTimes;
+    const tps = perf.ticksPerSec;
+    const fmt = (x: number, d = 2) => x.toFixed(d).padStart(6);
+    const lines = [
+      `DEV STATS (\` to hide)`,
+      `frame      ${fmt(perf.frameMs, 1)} ms   ${perf.fps.toFixed(0)} fps`,
+      `js/frame   ${fmt(perf.jsMs)} ms   (ship, HUD, uploads)`,
+      `sim speed  ${fmt(tps, 0)} ticks/s of ${TICKS_PER_SECOND} wanted${tps < TICKS_PER_SECOND * 0.9 && phase === 'playing' ? '  ← GPU-bound, game slowed' : ''}`,
+      `gpu queue  ${fmt(perf.drainMs)} ms   (wait for all submitted work)`,
+      `readback   ${fmt(perf.readMs)} ms   (event counters → CPU)`,
+      '',
+      t ? `GPU per step (timestamp queries)` : gpu.canTime ? 'GPU per step: waiting for samples…' : 'GPU per step: this adapter has no timestamp queries',
+      ...(t ? [
+        `  grid binning ${fmt(t.binning, 3)} ms   clear+count+scan+scatter`,
+        `  forces       ${fmt(t.forces, 3)} ms   pairs + bullets + ship + respawn`,
+        `  render       ${fmt(t.render, 3)} ms   per frame`,
+        `  per second   ${fmt(((t.binning + t.forces) * tps + t.render * perf.fps) / 10, 1)} % of GPU time`,
+      ] : []),
+      '',
+      `Workload per step`,
+      `  particles        ${n.toLocaleString()}  in a ${Math.round(Math.sqrt(cells))}² grid, ${perCell.toFixed(1)} per cell`,
+      `  pair checks      ${Math.round(pairChecks).toLocaleString()}  (${(pairChecks / n).toFixed(0)} per particle, ~${inReach.toFixed(0)} in reach)`,
+      `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
+      `  ship checks      ${n.toLocaleString()}  (~${shipReach.toFixed(0)} particles inside its reach)`,
+      `  season update    ${(world.k * world.k).toString()} matrix entries uploaded per frame`,
+    ];
+    debugBox.textContent = lines.join('\n');
+  };
+
+  // ----------------------------------------------------------------- loop
+  const camera = () => {
+    const w = canvas.clientWidth || 800, hh = canvas.clientHeight || 600;
+    const dot = Math.max(1.4, Math.min(7, Math.min(w, hh) * zoom * world.r * 0.075));
+    return { cx: ship.x, cy: ship.y, zoom, dot };
+  };
+
+  const absorb = (c: Counters | null) => {
+    if (!c || !last) { if (c) last = c; return; }
+    const d = { bites: c.bites - last.bites, food: c.food - last.food, ammo: c.ammo - last.ammo, kills: c.kills - last.kills };
+    if (phase === 'playing') {
+      const before = ship.hull;
+      applyContacts(ship, d);
+      if (ship.hull < before) flash = 1;
+      if (ship.hull <= 0) {
+        if (ship.food > loadBest(seed)) saveBest(seed, ship.food);
+        setPhase('over');
+      }
+    }
+    // A bullet that destroyed something is used up.
+    bullets = bullets.filter((b) => c.spent[b.id] < b.uid);
+    last = c;
+  };
+
+  const frame = (t: number) => {
+    if (disposed) return;
+    raf = requestAnimationFrame(frame);
+    const rawDt = prevT ? (t - prevT) / 1000 : 0;
+    const dt = Math.min(0.1, rawDt);
+    prevT = t;
+    const js0 = performance.now();
+    let ticked = 0;
+    if (gpu && (phase === 'playing' || phase === 'over')) {
+      acc += dt * TICKS_PER_SECOND;
+      const n = Math.min(4, Math.floor(acc));
+      acc -= n;
+      if (acc > 4) acc = 0; // the GPU can't keep up: slow the game down rather than stutter
+      if (n > 0) {
+        const c = controls();
+        for (let i = 0; i < n; i++) {
+          if (phase === 'playing') {
+            const slot = freeSlot();
+            if (stepShip(ship, { ...c, fire: c.fire && slot >= 0 }, bullets, slot, nextUid)) nextUid++;
+            playTicks++;
+          } else {
+            stepShip(ship, { thrust: false, reverse: false, left: false, right: false, fire: false }, bullets, 0);
+          }
+        }
+        upload(phase === 'playing');
+        gpu.step(n);
+        tick += n;
+        ticked = n;
+        const r0 = performance.now();
+        void gpu.readCounters().then((c) => { if (c) perf.readMs = ease(perf.readMs, performance.now() - r0); absorb(c); });
+      }
+    }
+    if (gpu) gpu.draw(camera(), BG);
+    drawHud(dt);
+    if (debugOn && rawDt > 0) {
+      perf.jsMs = ease(perf.jsMs, performance.now() - js0);
+      perf.frameMs = ease(perf.frameMs, rawDt * 1000);
+      perf.fps = 1000 / perf.frameMs;
+      perf.ticksPerSec = ease(perf.ticksPerSec, ticked / rawDt);
+      updateDebug(t);
+    }
+  };
+
+  // ------------------------------------------------------------------ HUD
+  const drawHud = (dt: number) => {
+    const dpr = window.devicePixelRatio || 1;
+    const W = hud.clientWidth, H = hud.clientHeight;
+    if (hud.width !== Math.round(W * dpr) || hud.height !== Math.round(H * dpr)) { hud.width = Math.round(W * dpr); hud.height = Math.round(H * dpr); }
+    const g = hud.getContext('2d');
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const base = Math.min(W, H) * zoom;
+    const cx = W / 2, cy = H / 2;
+
+    // Damage flash around the edge of the screen.
+    if (flash > 0) {
+      const grad = g.createRadialGradient(cx, cy, Math.min(W, H) * 0.3, cx, cy, Math.max(W, H) * 0.75);
+      grad.addColorStop(0, 'rgba(255,60,60,0)');
+      grad.addColorStop(1, `rgba(255,60,60,${0.45 * flash})`);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, H);
+      flash = Math.max(0, flash - dt * 2.5);
+    }
+
+    // Bullets, at their wrapped offset from the ship.
+    for (const b of bullets) {
+      let dx = b.x - ship.x, dy = b.y - ship.y;
+      dx -= Math.round(dx); dy -= Math.round(dy);
+      const x = cx + dx * base, y = cy + dy * base;
+      const r = Math.max(2.5, SHIP.bulletRadius * base * 0.45);
+      g.fillStyle = rgba(AMMO, 0.25);
+      g.beginPath(); g.arc(x, y, r * 2.4, 0, Math.PI * 2); g.fill();
+      g.fillStyle = rgba(AMMO, 1);
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+
+    // The ship.
+    if (phase !== 'over') {
+      const s = Math.max(9, SHIP.radius * base * 1.25);
+      g.save();
+      g.translate(cx, cy);
+      if (phase === 'playing' && ship.shield > 0) {
+        g.strokeStyle = `rgba(140,200,255,${0.35 + 0.3 * Math.sin(performance.now() / 90)})`;
+        g.lineWidth = 2;
+        g.beginPath(); g.arc(0, 0, s * 1.7, 0, Math.PI * 2); g.stroke();
+      }
+      g.rotate(ship.angle);
+      const c = controls();
+      if (phase === 'playing' && c.thrust) {
+        g.fillStyle = `rgba(255,170,60,${0.6 + 0.4 * Math.random()})`;
+        g.beginPath(); g.moveTo(-s * 0.7, -s * 0.35); g.lineTo(-s * (1.3 + 0.5 * Math.random()), 0); g.lineTo(-s * 0.7, s * 0.35); g.closePath(); g.fill();
+      }
+      g.fillStyle = '#e8ecf4';
+      g.strokeStyle = '#7dd3fc';
+      g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(s, 0); g.lineTo(-s * 0.75, -s * 0.65); g.lineTo(-s * 0.45, 0); g.lineTo(-s * 0.75, s * 0.65); g.closePath();
+      g.fill(); g.stroke();
+      g.restore();
+    }
+
+    // Status: hull, ammo, food, kills, time.
+    const pad = 14;
+    g.font = '600 13px Inter, system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    const hullW = 160;
+    g.fillStyle = 'rgba(10,13,20,0.6)';
+    roundRect(g, pad - 8, pad - 8, hullW + 150, 78, 8); g.fill();
+    g.fillStyle = '#cfd6e4';
+    g.fillText('Hull', pad, pad + 6);
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    g.fillRect(pad + 40, pad, hullW, 12);
+    const hp = Math.max(0, ship.hull) / SHIP.maxHull;
+    g.fillStyle = hp > 0.5 ? '#4ade80' : hp > 0.25 ? '#facc15' : '#f87171';
+    g.fillRect(pad + 40, pad, hullW * hp, 12);
+    g.fillStyle = '#cfd6e4';
+    g.fillText(`${Math.ceil(Math.max(0, ship.hull))}`, pad + 48 + hullW, pad + 6);
+    const stat = (x: number, y: number, colour: number, label: string) => {
+      g.fillStyle = css(colour);
+      g.beginPath(); g.arc(x + 5, y, 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#e8ecf4';
+      g.fillText(label, x + 16, y);
+    };
+    stat(pad, pad + 32, FOOD, `${ship.food} food`);
+    stat(pad + 100, pad + 32, AMMO, `${Math.floor(ship.ammo)} ammo`);
+    stat(pad + 200, pad + 32, HAZARD, `${ship.kills} shot`);
+    g.fillStyle = '#8d93a3';
+    g.fillText(`${mmss(playTicks / TICKS_PER_SECOND)} · best ${loadBestCached()}`, pad, pad + 56);
+
+    drawSeason(g, W, pad);
+  };
+
+  let bestCache = { seed: -1, v: 0, at: 0 };
+  const loadBestCached = () => {
+    const now = performance.now();
+    if (bestCache.seed !== seed || now - bestCache.at > 2000) bestCache = { seed, v: loadBest(seed), at: now };
+    return bestCache.v;
+  };
+
+  /** The season panel: current danger, a forecast of the next three minutes, and what the hazards are doing. */
+  const drawSeason = (g: CanvasRenderingContext2D, W: number, pad: number) => {
+    const pw = Math.min(320, W - 360 > 200 ? 320 : W - 2 * pad), ph = 78;
+    const x0 = W - pw - pad, y0 = pad - 8;
+    if (x0 < 330 && W < 700) return;
+    g.fillStyle = 'rgba(10,13,20,0.6)';
+    roundRect(g, x0 - 8, y0, pw + 16, ph, 8); g.fill();
+    const d = danger(world, tick);
+    const name = seasonName(d);
+    const col = (v: number) => `hsl(${Math.round(130 - 130 * v)}, 80%, 58%)`;
+    g.fillStyle = col(d);
+    g.fillText(`${name === 'Calm' ? '☀' : name === 'Storm' ? '⚡' : '☁'} ${name}`, x0, y0 + 14);
+    const ch = nextChange(world, tick);
+    g.fillStyle = '#cfd6e4';
+    g.textAlign = 'right';
+    const hunting = forces.ship[HAZARD] > 0.25;
+    const txt = ch === null ? '' : d >= 0.55 ? `calms in ${mmss(ch / TICKS_PER_SECOND)}` : `storm in ${mmss(ch / TICKS_PER_SECOND)}`;
+    g.fillText(`${hunting ? 'red hunts you' : forces.ship[HAZARD] < -0.15 ? 'red keeps away' : 'red is restless'}${txt ? ' · ' + txt : ''}`, x0 + pw, y0 + 14);
+    g.textAlign = 'left';
+    // Forecast sparkline: danger over the next few minutes, now at the left edge.
+    const fy = y0 + 28, fh = ph - 36;
+    const steps = 90;
+    for (let s = 0; s < steps; s++) {
+      const v = danger(world, tick + (s / steps) * FORECAST_SECONDS * TICKS_PER_SECOND);
+      g.fillStyle = col(v);
+      g.globalAlpha = 0.85;
+      const bh = Math.max(2, v * fh);
+      g.fillRect(x0 + (s / steps) * pw, fy + fh - bh, pw / steps - 0.5, bh);
+    }
+    g.globalAlpha = 1;
+    g.fillStyle = '#8d93a3';
+    g.font = '11px Inter, system-ui, sans-serif';
+    g.fillText('now', x0, fy + fh + 7);
+    g.textAlign = 'right';
+    g.fillText(`+${FORECAST_SECONDS / 60} min`, x0 + pw, fy + fh + 7);
+    g.textAlign = 'left';
+    g.font = '600 13px Inter, system-ui, sans-serif';
+  };
+
+  // ---------------------------------------------------------------- start
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
+  showOverlay();
+  void getDevice().then((device) => {
+    if (disposed) return;
+    if (!device) {
+      overlay.replaceChildren(h('div', { class: 'sp-card' }, h('h1', {}, 'Swarm Pilot needs WebGPU'),
+        h('p', {}, 'The world is fourteen thousand particles simulated on the graphics card. This browser or computer has no WebGPU, or it is switched off.'),
+        h('a', { class: 'btn', href: '#/gpu' }, 'GPU settings')));
+      return;
+    }
+    try {
+      gpu = new GameGpu(device, canvas);
+    } catch (e) {
+      overlay.replaceChildren(h('div', { class: 'sp-card' }, h('h1', {}, 'Could not start the GPU'), h('p', {}, String((e as Error).message))));
+      return;
+    }
+    if (q.get('debug') === '1') toggleDebug();
+    void loadMap(seed);
+    raf = requestAnimationFrame(frame);
+  });
+
+  return () => {
+    disposed = true;
+    cancelAnimationFrame(raf);
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', onBlur);
+    if (focused) toggleFocus();
+    gpu?.destroy();
+  };
+}
+
+function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, hh: number, r: number): void {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + hh, r);
+  g.arcTo(x + w, y + hh, x, y + hh, r);
+  g.arcTo(x, y + hh, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
