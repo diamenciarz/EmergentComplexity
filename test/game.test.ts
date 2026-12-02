@@ -66,6 +66,30 @@ describe('the ship', () => {
     expect(s.vx).toBeLessThan(v * 0.5);
   });
 
+  it('has traction when steering: turning changes direction instead of sliding', () => {
+    const s = newShip(makeWorld(3));
+    s.angle = 0; s.vx = 0.1; s.vy = 0;
+    s.angle = Math.PI / 2; // turned a quarter
+    for (let i = 0; i < TICKS_PER_SECOND / 2; i++) stepShip(s, idle, [], 0);
+    expect(Math.abs(s.vx)).toBeLessThan(0.01); // the old sideways motion is gone
+  });
+
+  it('swims in the direction of the keys and turns to face it', () => {
+    const s = newShip(makeWorld(3));
+    s.angle = 0;
+    for (let i = 0; i < TICKS_PER_SECOND; i++) stepShip(s, { ...idle, reverse: true, mode: 'swim' }, [], 0);
+    expect(s.vy).toBeGreaterThan(0.05);
+    expect(Math.abs(s.vx)).toBeLessThan(1e-9);
+    expect(s.angle).toBeCloseTo(Math.PI / 2, 2);
+  });
+
+  it('slides sideways with strafe keys', () => {
+    const s = newShip(makeWorld(3));
+    s.angle = 0;
+    for (let i = 0; i < TICKS_PER_SECOND / 2; i++) stepShip(s, { ...idle, strafeRight: true }, [], 0);
+    expect(s.vy).toBeGreaterThan(0.01);
+  });
+
   it('fires bullets that spend ammo, respect the cooldown and expire', () => {
     const s = newShip(makeWorld(3));
     const bullets: Bullet[] = [];

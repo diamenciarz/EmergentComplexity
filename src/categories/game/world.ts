@@ -163,7 +163,12 @@ export interface Ship {
   cooldown: number;
 }
 
-export interface Controls { thrust: boolean; reverse: boolean; left: boolean; right: boolean; fire: boolean }
+/**
+ * Keys held this tick. In 'steer' mode up/down push along the heading and left/right turn (strafeLeft/strafeRight
+ * slide sideways). In 'swim' mode the four directions move on screen and the cell turns to face where it goes.
+ */
+export interface Controls { thrust: boolean; reverse: boolean; left: boolean; right: boolean; fire: boolean; strafeLeft?: boolean; strafeRight?: boolean; mode?: ControlMode }
+export type ControlMode = 'steer' | 'swim';
 
 /** `id` is the bullet's slot on the GPU (0..MAX_BULLETS-1); `uid` numbers bullets from 1 in the order they were fired. */
 export interface Bullet { x: number; y: number; vx: number; vy: number; ttl: number; id: number; uid: number }
@@ -178,15 +183,22 @@ export const SHIP = {
   thrust: 0.16,
   reverse: 0.08,
   turn: 3.6,
-  /** Fraction of velocity kept per second. */
-  drag: 0.35,
+  strafe: 0.12,
+  /** Fraction of forward velocity kept per second. */
+  drag: 0.3,
+  /** Fraction of sideways velocity kept per second in steer mode: grip, so turning changes direction instead of sliding. */
+  grip: 0.002,
+  /** Swim mode: acceleration, fraction of velocity kept per second, and how fast the cell turns to face its motion. */
+  swim: 0.2,
+  swimDrag: 0.12,
+  swimTurn: 9,
   maxHull: 100,
   startAmmo: 15,
   maxAmmo: 60,
   /** Ammo gained per yellow dot picked up. */
   ammoPerDot: 0.5,
   bite: 4,
-  repair: 0.25,
+  repair: 1,
   bulletSpeed: 0.42,
   bulletLife: 1.1,
   bulletRadius: 0.006,
@@ -204,13 +216,33 @@ const wrap = (x: number) => x - Math.floor(x);
 /** Advances the ship and its bullets by one tick. Returns a bullet if one was fired. */
 export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, uid = 0): Bullet | null {
   const dt = 1 / TICKS_PER_SECOND;
-  if (c.left) s.angle -= SHIP.turn * dt;
-  if (c.right) s.angle += SHIP.turn * dt;
+  if ((c.mode ?? 'steer') === 'swim') {
+    // Move in screen directions (y points down); face the way you are going.
+    const mx = (c.right ? 1 : 0) - (c.left ? 1 : 0), my = (c.reverse ? 1 : 0) - (c.thrust ? 1 : 0);
+    const m = Math.hypot(mx, my);
+    if (m > 0) {
+      s.vx += (mx / m) * SHIP.swim * dt; s.vy += (my / m) * SHIP.swim * dt;
+      const target = Math.atan2(my, mx);
+      let da = target - s.angle;
+      da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI;
+      s.angle += Math.sign(da) * Math.min(Math.abs(da), SHIP.swimTurn * dt);
+    }
+    const keep = Math.pow(SHIP.swimDrag, dt);
+    s.vx *= keep; s.vy *= keep;
+  } else {
+    if (c.left) s.angle -= SHIP.turn * dt;
+    if (c.right) s.angle += SHIP.turn * dt;
+    const fx = Math.cos(s.angle), fy = Math.sin(s.angle);
+    const acc = (c.thrust ? SHIP.thrust : 0) - (c.reverse ? SHIP.reverse : 0);
+    const side = (c.strafeRight ? SHIP.strafe : 0) - (c.strafeLeft ? SHIP.strafe : 0);
+    s.vx += (fx * acc - fy * side) * dt; s.vy += (fy * acc + fx * side) * dt;
+    // Traction: split velocity into forward and sideways parts and let the sideways part die quickly.
+    let fwd = s.vx * fx + s.vy * fy, lat = -s.vx * fy + s.vy * fx;
+    fwd *= Math.pow(SHIP.drag, dt);
+    lat *= Math.pow(side ? SHIP.drag : SHIP.grip, dt);
+    s.vx = fx * fwd - fy * lat; s.vy = fy * fwd + fx * lat;
+  }
   const ax = Math.cos(s.angle), ay = Math.sin(s.angle);
-  const acc = (c.thrust ? SHIP.thrust : 0) - (c.reverse ? SHIP.reverse : 0);
-  s.vx += ax * acc * dt; s.vy += ay * acc * dt;
-  const keep = Math.pow(SHIP.drag, dt);
-  s.vx *= keep; s.vy *= keep;
   s.x = wrap(s.x + s.vx * dt); s.y = wrap(s.y + s.vy * dt);
   if (s.shield > 0) s.shield--;
   if (s.cooldown > 0) s.cooldown--;
