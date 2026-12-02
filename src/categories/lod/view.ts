@@ -36,8 +36,8 @@ const MODE_NOTE: Record<BuildMode, string> = {
 };
 
 const LEVEL_RGB: [number, number, number][] = [
-  [239, 68, 68], [249, 115, 22], [234, 179, 8], [34, 197, 94], [20, 184, 166],
-  [59, 130, 246], [139, 92, 246], [217, 70, 239], [236, 72, 153], [120, 113, 108], [163, 163, 163], [82, 82, 91],
+  [239, 68, 68], [234, 179, 8], [34, 197, 94], [59, 130, 246], [168, 85, 247], [20, 184, 166],
+  [236, 72, 153], [249, 115, 22], [132, 204, 22], [99, 102, 241], [120, 113, 108], [163, 163, 163],
 ];
 
 const clusterRgb = (id: number) => hslToRgb((id * 137.508) % 360, 0.55, 0.58);
@@ -80,7 +80,7 @@ function stateFromQuery(q: URLSearchParams): State {
     mode: MODES.some(([m]) => m === mode) ? mode : 'dag',
     px: num('px', 3, 0.1, 200),
     colour: 'level', wire: true, level: -1, freeze: false,
-    cam: { x: -0.06, y: -0.06, z: 0.12, yaw: Math.PI / 4, pitch: -0.3 },
+    cam: { x: -0.06, y: -0.06, z: 0.3, yaw: Math.PI / 4, pitch: -0.4 },
   };
 }
 
