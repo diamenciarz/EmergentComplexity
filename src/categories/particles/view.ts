@@ -4,8 +4,9 @@ import { href, replaceQuery } from '../../router';
 import { randomSeed, rng } from '../../lib/rng';
 import { getDevice } from '../../gpu/device';
 import { guideBox } from '../../learn/guide';
+import { attachFocus } from '../../ui/focus';
 import { termLink } from '../../learn/markup';
-import { GpuParticles, ViewState } from './gpu';
+import { GpuParticles, tileCounts, ViewState } from './gpu';
 import {
   classifyMotion, COLOUR_NAMES, css, DEFAULTS, encodeMatrix, isSymmetric, MAX_COLOURS, motionStats, Motion, neighbours,
   ParticleSim, paramsFromQuery, paramsToQuery, PLParams, PRESETS, radiusFor, randomMatrix, resizeMatrix, symmetrize,
@@ -38,6 +39,7 @@ export function drawParticlesCpu(canvas: HTMLCanvasElement, sim: ParticleSim, v:
   const r = Math.max(0.7, v.dot * dpr);
   const { x, y, type } = sim.p;
   const k = sim.params.k;
+  const [tx, ty] = tileCounts(w, hgt, base);
   for (let t = 0; t < k; t++) {
     ctx.fillStyle = css(t);
     ctx.beginPath();
@@ -45,10 +47,12 @@ export function drawParticlesCpu(canvas: HTMLCanvasElement, sim: ParticleSim, v:
       if (type[i] !== t) continue;
       let dx = x[i] - v.cx, dy = y[i] - v.cy;
       dx -= Math.round(dx); dy -= Math.round(dy);
-      const sx = w / 2 + dx * base, sy = hgt / 2 + dy * base;
-      if (sx < -r || sy < -r || sx > w + r || sy > hgt + r) continue;
-      if (r < 2) ctx.rect(sx - r, sy - r, 2 * r, 2 * r);
-      else { ctx.moveTo(sx + r, sy); ctx.arc(sx, sy, r, 0, Math.PI * 2); }
+      for (let ox = -tx; ox <= tx; ox++) for (let oy = -ty; oy <= ty; oy++) {
+        const sx = w / 2 + (dx + ox) * base, sy = hgt / 2 + (dy + oy) * base;
+        if (sx < -r || sy < -r || sx > w + r || sy > hgt + r) continue;
+        if (r < 2) ctx.rect(sx - r, sy - r, 2 * r, 2 * r);
+        else { ctx.moveTo(sx + r, sy); ctx.arc(sx, sy, r, 0, Math.PI * 2); }
+      }
     }
     ctx.fill();
   }
@@ -321,7 +325,9 @@ export function mountParticleExplorer(root: HTMLElement, q: URLSearchParams): ()
         h('a', { class: 'btn', href: href('particle-life/gallery', { k: p.k }) }, 'Browse matrices'))),
     transport,
     wrap);
-  root.append(h('div', { class: 'explorer' }, panel, stage));
+  const explorer = h('div', { class: 'explorer' }, panel, stage);
+  root.append(explorer);
+  const unfocus = attachFocus(explorer);
 
   // ---- simulation loop
   const advance = (count: number) => {
@@ -451,6 +457,7 @@ export function mountParticleExplorer(root: HTMLElement, q: URLSearchParams): ()
   });
 
   return () => {
+    unfocus();
     disposed = true;
     cancelAnimationFrame(raf);
     window.clearTimeout(urlTimer);

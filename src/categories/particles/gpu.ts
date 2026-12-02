@@ -115,19 +115,26 @@ fn curve(rn: f32, a: f32) -> f32 {
 `;
 
 const RENDER = /* wgsl */ `
-struct View { centre: vec2f, scale: vec2f, size: vec2f, pad: vec2f, palette: array<vec4f, 8> };
+// tiles = (copies to each side in x, in y, copies per row, unused): the torus repeats to fill wide windows.
+struct View { centre: vec2f, scale: vec2f, size: vec2f, pad: vec2f, tiles: vec4u, palette: array<vec4f, 8> };
 @group(0) @binding(0) var<uniform> V: View;
+@group(0) @binding(1) var<storage, read> A: array<vec4f>;
+@group(0) @binding(2) var<storage, read> TA: array<u32>;
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) col: vec3f };
-@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) p: vec4f, @location(1) t: u32) -> VO {
+@vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> VO {
   var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
+  let n = arrayLength(&TA);
+  let i = inst % n;
+  let copy = inst / n;
+  let tile = vec2f(f32(copy % V.tiles.z) - f32(V.tiles.x), f32(copy / V.tiles.z) - f32(V.tiles.y));
   let c = corners[vi];
-  var d = p.xy - V.centre;
-  d = d - round(d);
+  var d = A[i].xy - V.centre;
+  d = d - round(d) + tile;
   let ndc = d * V.scale * vec2f(1.0, -1.0) + c * V.size;
   var o: VO;
   o.pos = vec4f(ndc, 0.0, 1.0);
   o.uv = c;
-  o.col = V.palette[t % 8u].rgb;
+  o.col = V.palette[TA[i] % 8u].rgb;
   return o;
 }
 @fragment fn fs(i: VO) -> @location(0) vec4f {
@@ -137,6 +144,11 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   return vec4f(i.col * a, a);
 }
 `;
+
+/** How many extra copies of the unit torus are needed on each side to cover a w×h view at `base` pixels per world width. */
+export function tileCounts(w: number, h: number, base: number): [number, number] {
+  return [Math.min(8, Math.ceil(Math.max(0, w / base - 1) / 2)), Math.min(8, Math.ceil(Math.max(0, h / base - 1) / 2))];
+}
 
 export interface ViewState {
   /** World point at the centre of the canvas. */
@@ -162,7 +174,7 @@ export class GpuParticles {
   private pipes: Record<'clear' | 'count' | 'scan' | 'scatter' | 'forces', GPUComputePipeline>;
   private render: GPURenderPipeline;
   private bind!: GPUBindGroup;
-  private renderBind: GPUBindGroup;
+  private renderBind!: GPUBindGroup;
   private ctx: GPUCanvasContext;
   private format: GPUTextureFormat;
   private cells = 1;
@@ -180,7 +192,7 @@ export class GpuParticles {
     this.starts = device.createBuffer({ size: (MAX_CELLS + 1) * 4, usage: S });
     this.matrix = device.createBuffer({ size: MAX_COLOURS * MAX_COLOURS * 4, usage: S });
     this.params = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.viewBuf = device.createBuffer({ size: 32 + 8 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.viewBuf = device.createBuffer({ size: 48 + 8 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
     const st = (binding: number, type: GPUBufferBindingType = 'storage'): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } });
     this.layout = device.createBindGroupLayout({
@@ -194,20 +206,13 @@ export class GpuParticles {
     const rmod = device.createShaderModule({ code: RENDER });
     this.render = device.createRenderPipeline({
       layout: 'auto',
-      vertex: {
-        module: rmod, entryPoint: 'vs',
-        buffers: [
-          { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] },
-          { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'uint32' }] },
-        ],
-      },
+      vertex: { module: rmod, entryPoint: 'vs' },
       fragment: {
         module: rmod, entryPoint: 'fs',
         targets: [{ format: this.format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       },
       primitive: { topology: 'triangle-list' },
     });
-    this.renderBind = device.createBindGroup({ layout: this.render.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.viewBuf } }] });
   }
 
   /** Uploads a fresh set of particles (replacing buffers if the count changed). */
@@ -225,6 +230,10 @@ export class GpuParticles {
       this.bind = d.createBindGroup({
         layout: this.layout,
         entries: [this.params, this.A, this.TA, this.B, this.TB, this.counts, this.starts, this.matrix].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      });
+      this.renderBind = d.createBindGroup({
+        layout: this.render.getBindGroupLayout(0),
+        entries: [this.viewBuf, this.A, this.TA].map((buffer, binding) => ({ binding, resource: { buffer } })),
       });
     }
     const a = new Float32Array(n * 4);
@@ -268,10 +277,13 @@ export class GpuParticles {
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== hgt) { this.canvas.width = w; this.canvas.height = hgt; }
     const base = Math.min(w, hgt) * v.zoom;
-    const data = new Float32Array(8 + 32);
+    const [tx, ty] = tileCounts(w, hgt, base);
+    const buf = new ArrayBuffer(48 + 8 * 16);
+    const data = new Float32Array(buf);
     data.set([v.cx, v.cy, (2 * base) / w, (2 * base) / hgt, (2 * v.dot * dpr) / w, (2 * v.dot * dpr) / hgt, 0, 0]);
-    PALETTE.forEach((c, i) => data.set([c[0] / 255, c[1] / 255, c[2] / 255, 1], 8 + i * 4));
-    this.device.queue.writeBuffer(this.viewBuf, 0, data);
+    new Uint32Array(buf, 32, 4).set([tx, ty, 2 * tx + 1, 0]);
+    PALETTE.forEach((c, i) => data.set([c[0] / 255, c[1] / 255, c[2] / 255, 1], 12 + i * 4));
+    this.device.queue.writeBuffer(this.viewBuf, 0, buf);
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginRenderPass({
       colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: background[0], g: background[1], b: background[2], a: 1 } }],
@@ -279,9 +291,7 @@ export class GpuParticles {
     if (this.n) {
       pass.setPipeline(this.render);
       pass.setBindGroup(0, this.renderBind);
-      pass.setVertexBuffer(0, this.A);
-      pass.setVertexBuffer(1, this.TA);
-      pass.draw(6, this.n);
+      pass.draw(6, this.n * (2 * tx + 1) * (2 * ty + 1));
     }
     pass.end();
     this.device.queue.submit([enc.finish()]);

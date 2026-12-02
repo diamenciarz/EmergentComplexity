@@ -1,6 +1,7 @@
 import { addBookmark, thumbnail } from '../../bookmarks/store';
 import { field, h, numberInput, select, toast, whenVisible } from '../../ui/dom';
 import { Player } from '../../ui/player';
+import { attachFocus } from '../../ui/focus';
 import { href, replaceQuery } from '../../router';
 import { randomSeed } from '../../lib/rng';
 import { Boundary, buildInit, CASpec, ecaEquivalents, Evolution, InitKind, ruleCount, ruleTable, tableSize } from './engine';
@@ -234,7 +235,9 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
     player.el,
     wrap);
 
-  root.append(h('div', { class: 'explorer' }, panel, stage));
+  const explorer = h('div', { class: 'explorer' }, panel, stage);
+  root.append(explorer);
+  const unfocus = attachFocus(explorer);
 
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input,select,textarea')) return;
@@ -245,7 +248,7 @@ export function mountCAExplorer(root: HTMLElement, cfg: CAConfig, q: URLSearchPa
   window.addEventListener('keydown', onKey);
   void run(q.get('play') === '1');
 
-  return () => { runId++; player.destroy(); ro.disconnect(); window.removeEventListener('keydown', onKey); };
+  return () => { runId++; unfocus(); player.destroy(); ro.disconnect(); window.removeEventListener('keydown', onKey); };
 }
 
 // ------------------------------------------------------------------- gallery
