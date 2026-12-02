@@ -11,6 +11,12 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.20.0 · 2026-12-02 · Life-like automata and flocking
+- **Life-like automata**: Conway's Game of Life and 262,143 relatives (HighLife, Day & Night, Seeds, Brian's Brain…) on the GPU. Click the birth and survival counts or type a rule like B3/S23, start from random soups or classic patterns (glider gun, R-pentomino, replicator), draw cells, zoom and pan.
+- Browse the named rules, or every Life-like rule sorted by what it does (dies out, freezes, repeats, sparse, chaotic, fills up). The GPU sorts all 262,144 in one go.
+- **Flocking**: Reynolds' boids and the Vicsek model, up to 50,000 birds. Tune alignment, cohesion, separation, field of view and noise, add species, and hold the mouse to scare the flock. A gallery compares the rules side by side.
+- New Learn pages: *Life-like automata*, *Gliders, guns and other creatures* and *Flocking*, with a step-by-hand Life grid and a measure-it-yourself plot of order against noise.
+
 ## 0.19.0 · 2026-12-02 · Version history
 - **What's new**: after an update, a window shows what changed since the version you last used.
 - **Version history** page (sidebar, under Library), listing every release with a link to its download page. Your installed version is marked.

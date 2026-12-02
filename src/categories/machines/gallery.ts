@@ -31,6 +31,8 @@ export interface SpaceGallery {
   scan?: (out: Uint8Array, progress: (done: number) => void, isCancelled: () => boolean) => Promise<void>;
   /** Cache key for scan results. */
   scanKey?: string;
+  /** Run the whole-space scan only when a behaviour is picked; "Interesting only" alone hides page by page. For big, slow spaces. */
+  scanOnDemand?: boolean;
   open: (code: number) => string;
   label?: (code: number) => string;
   /** Class keys hidden by the "Interesting only" filter (needs `classify`). */
@@ -116,8 +118,9 @@ export function mountSpaceGallery(root: HTMLElement, g: SpaceGallery, q: URLSear
 
   const applyFilter = async () => {
     const hide = hiding();
-    hiddenTotal = hide && !g.scan ? -1 : 0;
-    if ((filter === 'all' && !hide) || !g.scan || !g.classes) { list = { count: g.total, at: (i) => i }; renderPage(); return; }
+    const pageByPage = hide && (!g.scan || (g.scanOnDemand && filter === 'all'));
+    hiddenTotal = pageByPage ? -1 : 0;
+    if ((filter === 'all' && (!hide || pageByPage)) || !g.scan || !g.classes) { list = { count: g.total, at: (i) => i }; renderPage(); return; }
     const idx = g.classes.findIndex((c) => c.key === filter);
     const boringIdx = new Set((hide ? g.boring! : []).map((k) => g.classes!.findIndex((c) => c.key === k)));
     const key = g.scanKey ?? g.path + JSON.stringify(g.base);
