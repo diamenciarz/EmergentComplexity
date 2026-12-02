@@ -1,0 +1,93 @@
+# Changelog
+
+Every version of Emergent Complexity, newest first. The app shows this file under **What's new**, and each GitHub release takes its notes from the matching section.
+
+When a pull request bumps the version, add a section at the top:
+
+```
+## 1.2.0 · 2026-12-24 · Short title
+- One plain-language line per change, written for someone using the app.
+```
+
+The version must match `package.json`, or the tests fail.
+
+## 0.19.0 · 2026-12-02 · Version history
+- **What's new**: after an update, a window shows what changed since the version you last used.
+- **Version history** page (sidebar, under Library), listing every release with a link to its download page. Your installed version is marked.
+- Release notes on GitHub, and in the in-app update banner, now come from this changelog.
+- **Interesting only** filter, on by default: galleries and 🎲 buttons hide rules that die out, freeze, repeat or stop growing, and near-symmetric Particle Life matrices. New Learn page: *Hiding boring rules*.
+
+## 0.18.0 · 2026-12-02 · Swarm Pilot: pollination
+- Plants in Swarm Pilot now **bloom**. Flyers pick up pollen from blooms and carry it to other plants, and you can herd them to where you want it.
+- Pollinated plants make **seeds** and **fruit**, so a garden can spread.
+- Parts of a plant that lose all their branches break free and drift away as particles.
+- Fixed food and ammo going negative after starting a new game.
+
+## 0.16.0 · 2026-12-02 · Algorithms
+- A new **Algorithms** section with interactive explanations of graphics and game techniques.
+- **Nanite-style cluster LOD**: a mesh split into clusters that switch detail level with distance, without cracks between them.
+- **Swept collisions (CCD)**: why fast objects tunnel through thin walls, and how sweeping their motion catches the hit.
+
+## 0.14.0 · 2026-12-02 · Substitution and multiway systems
+- **Substitution systems**: block rules with 2 or 3 colours, neighbour-dependent rules, 2D block rules and sequential (text-editor style) rules. Presets include Thue–Morse, Fibonacci, Cantor and a Sierpiński pattern.
+- **Multiway systems**: every rule applied at every position, drawn as a layered graph of states, with an option to merge equal states and a plot of how many states there are.
+- Galleries of every rule in each space, sortable by behaviour, plus Learn pages and four new glossary terms.
+
+## 0.12.0 · 2026-12-02 · Turing machines, mobile automata, tag systems, register machines
+- **Turing machines** from 1 state and 2 colours up to 3 states and 3 colours, numbered the same way as in *A New Kind of Science*, with a clickable rule icon, a compressed view and notable machines for each size.
+- **Mobile automata**: 65,536 simple rules and 4.3 billion extended ones, with random-looking examples found by sampling.
+- **Tag systems** (Post, NKS-style and cyclic) with a length plot, including Post's famous 00 / 1101 system.
+- **Register machines** with an instruction editor and NKS-style pictures.
+- Galleries for every rule space, with a jump box, random pages and sorting by behaviour. The largest Turing machine spaces are scanned on the GPU.
+- New Learn pages for each system and 10 new glossary terms.
+
+## 0.11.0 · 2026-12-02 · Expand any picture
+- Hover any picture in the app (Learn figures, live demos, plots, labs, gallery thumbnails) and press **⤢**, or double-click it, to view it filling the window. **⛶ Full screen** inside uses the whole screen, and **Esc** closes it.
+- Live demos keep running when expanded. Thumbnails are redrawn at full resolution instead of being stretched.
+
+## 0.10.0 · 2026-12-02 · Swarm Pilot: solid branches
+- Plant branches in Swarm Pilot are now solid. Particles, flyers, your cell and bullets bump into them instead of passing through.
+- Red particles and bullets wear branches down until they break. Pieces cut off from their roots drift and later take root again.
+- Flyers now feel particles weakly and bounce off branches.
+
+## 0.9.0 · 2026-12-02 · Swarm Pilot: play as a cell
+- You are now a cell, with a membrane that reddens with damage, a nucleus and a beating flagellum.
+- **Swim controls**: WASD or the arrow keys move in screen directions. Switch between swimming and steering with **M**.
+- Steering has traction, so turning changes direction instead of sliding. **Q/E** slide sideways.
+- Green food heals more. Food eaten at full health builds a shield that absorbs bites first.
+
+## 0.8.0 · 2026-12-02 · Swarm Pilot: plants and flyers
+- **Plants** grown by hypergraph rewriting rules. They feed on one colour of particle, grow when fed, age, take root, and get pushed around by the particles.
+- **Flyers**: flocks of boids that steer round plants and flee you. Particles feel them through the seasons.
+
+## 0.7.0 · 2026-12-02 · Convolution automata and Lenia
+- **Convolution automata**: every cell holds a value between 0 and 1 and is updated from a weighted 3×3 sum passed through a formula you type. Presets include worms, waves, mitosis, slime mould and the Game of Life. You can draw on the grid.
+- **Lenia**: smooth "artificial life" with creatures such as Orbium, plus sliders for every parameter and a live gallery of creatures.
+
+## 0.6.0 · 2026-12-02 · Swarm Pilot
+- A first playable game, **Swarm Pilot**, set in a Particle Life world. Red particles bite, green ones are food, yellow is ammo.
+- The world has seasons that switch between calm and storm, with a forecast. A seed fixes the whole map, and your best score is kept for each seed.
+
+## 0.5.0 · 2026-12-02 · Focus mode
+- Press **F**, or click **⛶ Focus**, in any explorer to fill the window with the simulation. A thin bar of controls stays along the edges.
+- **S** slides the settings in from the side, and **Esc** leaves. **⛶ Full screen** takes over the whole screen.
+- Particle Life repeats its wrap-around world to fill wide screens.
+
+## 0.4.0 · 2026-12-02 · Particle Life
+- **Particle Life**: coloured particles pulling and pushing each other according to a matrix you can edit. It runs on the GPU with up to 60,000 particles.
+- Presets (cells with membranes, chasers, snakes, rock-paper-scissors), sliders for radius, friction and force, a motion readout, and a gallery of random matrices.
+- Two Learn pages on how the matrix creates organism-like behaviour, with live demos and experiments to try.
+
+## 0.3.0 · 2026-12-02 · Hyperedge arity explained
+- A Learn page explaining hyperedge arity with pictures, including an edge lab that draws any edge list three ways.
+
+## 0.2.0 · 2026-12-02 · Learn section and in-app updates
+- **Learn**: nine pages with live widgets, such as a rule-number builder, a signature lab and a dimension plot, plus a searchable glossary. Underlined words link to the glossary.
+- "What am I looking at?" boxes in every explorer, and a behaviour guess for each rule.
+- Programs organised into families and sub-families.
+- The desktop app updates itself from GitHub releases. This was the first published installer.
+
+## 0.1.0 · 2026-12-02 · First version
+- Explorers and galleries for elementary cellular automata (all 256 rules), three-colour totalistic automata and spatial hypergraphs, with GPU acceleration and a 3D hypergraph view.
+- Bookmarks with previews, notes, export and replay. Every view can be shared as a link.
+- Packaged as a Windows desktop app. This version was not published as a separate installer.

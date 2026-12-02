@@ -55,7 +55,12 @@ Bookmarks are stored in your browser's `localStorage`; use Export to back them u
 
 Hover any visualization (a figure, plot, gallery thumbnail, lab or live demo) and a **⤢** button appears in its corner; it opens the picture in a window-filling viewer (double-click works too, and **⛶ Full screen** inside takes over the whole screen). This is automatic for every `<canvas>` and `<svg>` on a page. Live demos and SVGs keep running and stay sharp; pixel pictures stay crisp. A canvas drawn once at a small fixed size should register a full-resolution renderer with `setExpander(canvas, (w, h) => element)` from `src/ui/expand.ts`. Add `data-no-expand` to opt an element out (explorer stages are skipped automatically because they have focus mode).
 
-### Keyboard
+### Version history and releasing
+
+[`CHANGELOG.md`](CHANGELOG.md) lists every version in plain language. The app shows it under **✦ What's new** in the sidebar, and after an update it opens a window listing what changed since the version you last ran.
+
+To ship a change: bump `version` in `package.json` (and `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`) above the latest release, add a `## <version> · <date> · <title>` section with `- ` lines at the top of `CHANGELOG.md` (a test fails without it), and merge to `main`. The Desktop app workflow publishes the release, with that section as the release notes and the in-app update banner text.
+
 
 - `F`: focus mode (the simulation fills the window; the controls shrink to a bar at the top and the playback bar at the bottom). In it, `S` opens the settings drawer, `Esc` closes the drawer and then leaves, and **Full screen** takes over the whole screen (the desktop app's window or the browser)
 - `Space`: play / pause
