@@ -3,6 +3,9 @@ import { field, h, numberInput, select, toast, whenVisible } from '../../ui/dom'
 import { Player } from '../../ui/player';
 import { href, replaceQuery } from '../../router';
 import { randomSeed } from '../../lib/rng';
+import { interestingOnly, pagedSeeds, seedPageText } from '../../lib/interesting';
+import { interestingToggle } from '../../ui/interesting';
+import { classifyHypergraph, HG_LABEL } from './interesting';
 import { ForceLayout } from './layout';
 import { drawHypergraph, fitView, View } from './draw';
 import { Edge, evolveHypergraph, formatEdges, formatRule, Generation, minimalInit, parseRules, parseState, randomRule, Rule, RuleSignature, signature } from './model';
@@ -430,22 +433,29 @@ export function mountHypergraphGallery(root: HTMLElement, q: URLSearchParams): (
   presetGrid.append(...PRESETS.map((pr) => tile(pr.name, pr.rule, href('hypergraph', { rule: pr.rule, init: pr.init, t: pr.steps }), (c) =>
     renderThumb(c, parseRules(pr.rule), parseState(pr.init), pr.steps))));
 
-  const renderRandom = () => {
+  let gen = 0;
+  const renderRandom = async () => {
+    const id = ++gen;
     replaceQuery('hypergraph/gallery', new URLSearchParams({ sig: String(state.sig), page: String(state.page) }));
     const sig = SIGNATURES[state.sig][1];
+    const test = (seed: number) => { const rule = randomRule(sig, seed); return classifyHypergraph([rule], minimalInit([rule])) === 'grows'; };
+    if (interestingOnly()) randomGrid.replaceChildren(h('p', { class: 'muted' }, 'Looking for rules that keep growing…'));
+    const res = await pagedSeeds(`hg-${state.sig}`, test, state.page, PER_PAGE, () => id !== gen, (f) => { hiddenLabel.textContent = `checked ${f.scanned.toLocaleString()} rules…`; });
+    if (res.cancelled || id !== gen) return;
+    hiddenLabel.textContent = seedPageText(res, 'rules');
     const tiles: HTMLElement[] = [];
-    for (let i = 0; i < PER_PAGE; i++) {
-      const seed = state.page * PER_PAGE + i + 1;
+    for (const seed of res.seeds) {
       const rule = randomRule(sig, seed);
       const rules = [rule];
       const init = minimalInit(rules);
       tiles.push(tile(`#${seed}`, formatRule(rule), href('hypergraph', { rule: formatRule(rule), init: formatEdges(init), t: 10 }), (c) => renderThumb(c, rules, init, 10)));
     }
-    randomGrid.replaceChildren(...tiles);
-    pageLabel.textContent = `rules ${state.page * PER_PAGE + 1}–${(state.page + 1) * PER_PAGE}`;
+    randomGrid.replaceChildren(...(tiles.length ? tiles : [h('p', { class: 'muted' }, 'No more rules that keep growing were found with this signature.')]));
+    pageLabel.textContent = interestingOnly() ? `page ${state.page + 1}` : `rules ${state.page * PER_PAGE + 1}–${(state.page + 1) * PER_PAGE}`;
   };
 
   const pageLabel = h('span', { class: 'muted' });
+  const hiddenLabel = h('span', { class: 'muted' });
   root.append(h('div', { class: 'gallery-page' },
     h('div', { class: 'toolbar' }, h('h2', {}, 'Hypergraph rules: curated examples')),
     presetGrid,
@@ -454,10 +464,12 @@ export function mountHypergraphGallery(root: HTMLElement, q: URLSearchParams): (
       field('Signature', select(String(state.sig), SIGNATURES.map(([label], i) => [String(i), label] as [string, string]), (v) => { state.sig = Number(v); state.page = 0; renderRandom(); })),
       h('button', { class: 'btn', onclick: () => { if (state.page > 0) { state.page--; renderRandom(); } } }, '◀ Prev'),
       h('button', { class: 'btn', onclick: () => { state.page++; renderRandom(); } }, 'Next ▶'),
-      h('button', { class: 'btn', onclick: () => { state.page = Math.floor(randomSeed() / PER_PAGE); renderRandom(); } }, '🎲 Jump'),
-      pageLabel),
+      h('button', { class: 'btn', onclick: () => { state.page = interestingOnly() ? Math.floor(Math.random() * 8) : Math.floor(randomSeed() / PER_PAGE); renderRandom(); } }, '🎲 Jump'),
+      pageLabel,
+      interestingToggle(() => { state.page = 0; void renderRandom(); }, `Hide rules that ${HG_LABEL.stops}, ${HG_LABEL.scattered} or pile onto ${HG_LABEL.hub}`),
+      hiddenLabel),
     h('p', { class: 'muted' }, md('Each tile is a reproducible random rule with this [[signature]]: `2₂ → 3₂` means two edges of [[arity]] 2 on the left become three on the right. Each runs from self-loops. Many stay trivial; the interesting ones are worth bookmarking. [What is a signature?](#/learn/signatures)')),
     randomGrid));
-  renderRandom();
-  return () => cleanups.forEach((c) => c());
+  void renderRandom();
+  return () => { gen++; cleanups.forEach((c) => c()); };
 }

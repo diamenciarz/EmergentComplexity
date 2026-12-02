@@ -10,6 +10,8 @@ import { mountTagExplorer, mountTagGallery } from './tag/view';
 import { mountRegisterExplorer, mountRegisterGallery } from './register/view';
 import { mountSubstitutionExplorer, mountSubstitutionGallery } from './substitution/view';
 import { mountMultiwayExplorer, mountMultiwayGallery } from './multiway/view';
+import { mountLodExplorer } from './lod/view';
+import { mountCcdExplorer } from './ccd/view';
 
 export interface Category {
   id: string;
@@ -161,6 +163,30 @@ export const CATEGORIES: Category[] = [
     learn: 'lenia',
     mount: (root, route) => (route.path[1] === 'gallery' ? mountLeniaGallery(root) : mountConvExplorer(root, route.query, 'lenia')),
   },
+  {
+    id: 'cluster-lod',
+    name: 'Cluster level of detail (Nanite)',
+    blurb: 'How Unreal Engine 5’s Nanite draws film-quality meshes: cut the mesh into clusters, simplify groups of them again and again into a hierarchy, then pick, per region, the coarsest clusters whose error stays under a pixel. Fly a camera over a terrain and watch the detail follow you, crack-free.',
+    space: 'a terrain, a camera and an error budget',
+    status: 'ready',
+    learn: 'cluster-lod',
+    gallery: false,
+    mount: (root, route) => mountLodExplorer(root, route.query),
+  },
+  {
+    id: 'ccd',
+    name: 'Swept collisions (CCD)',
+    blurb: 'Why fast bullets pass through thin walls, and the fix games use: test the whole path of each step against every wall, not just where it lands. Spray particles at a thin wall and a spinning blade, with discrete and swept tests side by side.',
+    space: 'any step size, speed and bounce',
+    status: 'ready',
+    learn: 'ccd',
+    gallery: false,
+    mount: (root, route) => mountCcdExplorer(root, route.query),
+  },
+  { id: 'spatial-hash', name: 'Spatial hashing and grids', blurb: 'Finding nearby things fast: drop objects into grid cells so each one only checks its neighbourhood. The trick behind Particle Life on the GPU.', status: 'planned' },
+  { id: 'bvh', name: 'Bounding volume hierarchies', blurb: 'Boxes inside boxes: the tree that makes ray tracing and collision queries fast.', status: 'planned' },
+  { id: 'marching-squares', name: 'Marching squares', blurb: 'Turning a grid of numbers into smooth outlines, the 2D cousin of marching cubes.', status: 'planned' },
+  { id: 'pathfinding', name: 'Pathfinding (A*)', blurb: 'How game characters find their way: searching a graph with a guess of the distance left.', status: 'planned' },
   { id: 'boids', name: 'Flocking (boids)', blurb: 'Particles that steer to align with, approach and avoid their neighbours, giving flocks and schools.', status: 'planned' },
   { id: 'life', name: 'Two-dimensional automata', blurb: 'Cells on a grid, each looking at its eight neighbours. Home of Conway’s Game of Life and its gliders.', space: 'outer-totalistic rules such as B3/S23', status: 'planned' },
   {
@@ -262,6 +288,16 @@ export const TREE: CategoryGroup[] = [
     name: 'Games',
     blurb: 'Playable worlds built from the programs above. Nothing in them is animated by hand: the creatures are the simulation.',
     children: ['swarm-pilot'],
+  },
+  {
+    id: 'algorithms',
+    name: 'Algorithms',
+    blurb: 'Clever techniques from games and graphics, taken apart so you can watch every step and break them on purpose.',
+    children: [
+      { id: 'alg-graphics', name: 'Graphics', blurb: 'Drawing huge worlds fast.', children: ['cluster-lod', 'marching-squares'] },
+      { id: 'alg-physics', name: 'Physics and collision', blurb: 'Making things touch, bounce and not fall through each other.', children: ['ccd', 'spatial-hash', 'bvh'] },
+      { id: 'alg-search', name: 'Search', blurb: 'Finding the way.', children: ['pathfinding'] },
+    ],
   },
   {
     id: 'machines',

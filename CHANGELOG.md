@@ -15,6 +15,12 @@ The version must match `package.json`, or the tests fail.
 - **What's new**: after an update, a window shows what changed since the version you last used.
 - **Version history** page (sidebar, under Library), listing every release with a link to its download page. Your installed version is marked.
 - Release notes on GitHub, and in the in-app update banner, now come from this changelog.
+- **Interesting only** filter, on by default: galleries and 🎲 buttons hide rules that die out, freeze, repeat or stop growing, and near-symmetric Particle Life matrices. New Learn page: *Hiding boring rules*.
+
+## 0.16.0 · 2026-12-02 · Algorithms
+- A new **Algorithms** section with interactive explanations of graphics and game techniques.
+- **Nanite-style cluster LOD**: a mesh split into clusters that switch detail level with distance, without cracks between them.
+- **Swept collisions (CCD)**: why fast objects tunnel through thin walls, and how sweeping their motion catches the hit.
 
 ## 0.14.0 · 2026-12-02 · Substitution and multiway systems
 - **Substitution systems**: block rules with 2 or 3 colours, neighbour-dependent rules, 2D block rules and sequential (text-editor style) rules. Presets include Thue–Morse, Fibonacci, Cantor and a Sierpiński pattern.

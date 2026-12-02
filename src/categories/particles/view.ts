@@ -2,6 +2,8 @@ import { addBookmark, thumbnail } from '../../bookmarks/store';
 import { field, h, toast, whenVisible } from '../../ui/dom';
 import { href, replaceQuery } from '../../router';
 import { randomSeed, rng } from '../../lib/rng';
+import { interestingOnly, pagedSeeds, reroll, seedPageText } from '../../lib/interesting';
+import { interestingToggle, rerollToast } from '../../ui/interesting';
 import { getDevice } from '../../gpu/device';
 import { guideBox } from '../../learn/guide';
 import { attachFocus } from '../../ui/focus';
@@ -11,6 +13,7 @@ import { GpuParticles, tileCounts, ViewState } from './gpu';
 import {
   classifyMotion, COLOUR_NAMES, css, DEFAULTS, encodeMatrix, isSymmetric, MAX_COLOURS, motionStats, Motion, neighbours,
   ParticleSim, paramsFromQuery, paramsToQuery, PLParams, PRESETS, radiusFor, randomMatrix, resizeMatrix, symmetrize,
+  isInterestingMatrix,
 } from './model';
 
 const BG: [number, number, number] = [0.04, 0.05, 0.07];
@@ -299,7 +302,12 @@ export function mountParticleExplorer(root: HTMLElement, q: URLSearchParams): ()
       field('Colours', kInput),
       editor.el,
       h('div', { class: 'row' },
-        h('button', { class: 'btn primary', title: 'Random values in [−1, 1]', onclick: () => { presetSel.value = ''; presetNote.textContent = ''; setMatrix(randomMatrix(p.k, rng(randomSeed()))); } }, 'Randomize'),
+        h('button', { class: 'btn primary', title: 'Random values in [−1, 1]', onclick: () => {
+          presetSel.value = ''; presetNote.textContent = '';
+          const r = reroll(() => randomMatrix(p.k, rng(randomSeed())), (m) => isInterestingMatrix(p.k, m), 40, 700);
+          rerollToast(r, 'matrix');
+          setMatrix(r.value);
+        } }, 'Randomize'),
         h('button', { class: 'btn', title: 'Random, but the same in both directions', onclick: () => { presetSel.value = ''; setMatrix(randomMatrix(p.k, rng(randomSeed()), true)); } }, 'Random symmetric'),
         h('button', { class: 'btn', title: 'Average each entry with its mirror image', onclick: () => setMatrix(symmetrize(p.matrix, p.k)) }, 'Make symmetric'),
         h('button', { class: 'btn', title: 'Swap the roles of rows and columns', onclick: () => setMatrix(p.matrix.map((_, x) => p.matrix[(x % p.k) * p.k + Math.floor(x / p.k)])) }, 'Transpose'),
@@ -494,14 +502,22 @@ export function mountParticleGallery(root: HTMLElement, q: URLSearchParams): () 
   const symBox = h('input', { type: 'checkbox', checked: sym });
   symBox.addEventListener('change', () => { sym = symBox.checked; page = 0; render(); });
   const pageLabel = h('span', { class: 'muted' });
+  const hiddenLabel = h('span', { class: 'muted' });
 
-  const render = () => {
+  const render = async () => {
     const id = ++gen;
     cleanups.splice(0).forEach((f) => f());
     replaceQuery('particle-life/gallery', new URLSearchParams({ k: String(k), page: String(page), ...(sym ? { sym: '1' } : {}) }));
-    pageLabel.textContent = `Matrices ${page * PER_PAGE + 1}–${(page + 1) * PER_PAGE}`;
-    grid.replaceChildren(...Array.from({ length: PER_PAGE }, (_, i) => {
-      const n = page * PER_PAGE + i + 1;
+    pageLabel.textContent = interestingOnly() ? `Page ${page + 1}` : `Matrices ${page * PER_PAGE + 1}–${(page + 1) * PER_PAGE}`;
+    const kk = k, symOnly = sym;
+    // With "Symmetric only" ticked the symmetry test is skipped and only the quick run decides.
+    const test = (n: number) => isInterestingMatrix(kk, randomMatrix(kk, rng(n * 7919 + kk), symOnly), symOnly);
+    if (interestingOnly()) grid.replaceChildren(h('p', { class: 'muted' }, 'Looking for matrices that stay in motion…'));
+    const res = await pagedSeeds(`pl-${kk}-${symOnly ? 's' : 'a'}`, test, page, PER_PAGE, () => id !== gen, (f) => { hiddenLabel.textContent = `checked ${f.scanned.toLocaleString()} matrices…`; }, 1500);
+    if (res.cancelled || id !== gen) return;
+    hiddenLabel.textContent = seedPageText(res, 'matrices');
+    if (!res.seeds.length) { grid.replaceChildren(h('p', { class: 'muted' }, `None of the first ${res.scanned.toLocaleString()} matrices kept moving. Untick “Interesting only” to see them anyway.`)); return; }
+    grid.replaceChildren(...res.seeds.map((n) => {
       const matrix = randomMatrix(k, rng(n * 7919 + k), sym);
       const c = h('canvas', { class: 'thumb pl-thumb', width: 150, height: 150 });
       const sub = h('span', { class: 'tile-sub' }, 'waiting…');
@@ -520,10 +536,12 @@ export function mountParticleGallery(root: HTMLElement, q: URLSearchParams): () 
       h('div', { class: 'row' },
         h('button', { class: 'btn', onclick: () => { if (page > 0) { page--; render(); } } }, '←'), pageLabel,
         h('button', { class: 'btn', onclick: () => { page++; render(); } }, '→')),
+      interestingToggle(() => { page = 0; void render(); }, 'Hide near-symmetric matrices and ones that freeze in a quick run'),
+      hiddenLabel,
       h('a', { class: 'btn', href: '#/particle-life' }, 'Explorer')),
     h('p', { class: 'muted legend-line' }, 'Each tile is a small run (500 particles, 600 steps) of one reproducible random matrix, labelled by how it moves at the end. Tick “Symmetric only” and almost everything settles; untick it and many keep moving. Open one to see it at full size; the big run may look different.'),
     grid));
-  render();
+  void render();
   return () => { gen++; cleanups.forEach((f) => f()); };
 }
 

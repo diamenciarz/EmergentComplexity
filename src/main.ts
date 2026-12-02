@@ -109,7 +109,7 @@ function home(root: HTMLElement): void {
         h('a', { href: 'https://www.wolframphysics.org/', target: '_blank', rel: 'noopener' }, 'Wolfram Physics Project'), '.'),
       h('div', { class: 'callout' },
         h('strong', {}, 'New here? '), 'Start with ', h('a', { href: '#/learn/simple-programs' }, 'What is a simple program?'),
-        ', build your own rule in ', h('a', { href: '#/learn/eca' }, 'Rule numbers'), ', or look anything up in the ', h('a', { href: '#/learn/glossary' }, 'glossary'), '.')),
+        ', build your own rule in ', h('a', { href: '#/learn/eca' }, 'Rule numbers'), ', or look anything up in the ', h('a', { href: '#/learn/glossary' }, 'glossary'), '. Curious how games and graphics work? See ', h('a', { href: '#/learn/cluster-lod' }, 'how Nanite draws huge meshes'), ' or ', h('a', { href: '#/learn/ccd' }, 'why bullets pass through walls'), '.')),
     ...TREE.map((g) => homeGroup(g, 0))));
 }
 

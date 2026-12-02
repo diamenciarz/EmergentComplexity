@@ -524,3 +524,47 @@ body.xp-open { overflow: hidden; }
 .mw-canvas { image-rendering: auto !important; }
 .mc-wrap .mw-canvas { width: 100% !important; height: auto !important; }
 .fig-canvas.smooth { image-rendering: auto; }
+/* ---------- canvas panes (several views on one stage) */
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--canvas-bg); }
+.pane-head { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--surface); }
+.pane-title { font-weight: 600; color: var(--ink); }
+.pane-hint { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pane-solo { margin-left: auto; padding: 1px 7px; min-width: 0; }
+.pane-body { position: relative; flex: 1; min-height: 0; }
+.pane-canvas { position: absolute; inset: 0; display: block; touch-action: none; }
+.hidden-pane { display: none !important; }
+
+/* ---------- cluster LOD */
+.lod-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(300px, 1fr) 260px; gap: 1px; height: calc(100vh - 190px); min-height: 560px; overflow: hidden; position: relative; background: var(--line); }
+.lod-grid .lod-dag { grid-column: 1 / -1; }
+.lod-grid.has-solo { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+.lod-grid.has-solo .pane.solo { grid-column: 1 / -1; }
+.lod-info > div { margin: 2px 0; }
+.lod-stage-note { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; font-size: 13px; }
+.explorer.focused .lod-grid { height: auto; }
+.explorer.focused .lod-stage-note { order: 9; }
+@media (max-width: 900px) { .lod-grid { grid-template-columns: 1fr; grid-template-rows: 320px 320px 240px; height: auto; } }
+
+/* ---------- swept collisions */
+.ccd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; height: calc(100vh - 150px); min-height: 420px; overflow: hidden; background: var(--line); }
+.ccd-grid.has-solo { grid-template-columns: 1fr; }
+.ccd-grid .pane-head select { font-size: 12px; max-width: 100%; }
+.explorer.focused .ccd-grid { height: auto; }
+.ccd-stepinfo { font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.ccd-log { margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.ccd-log > div { margin: 1px 0; }
+@media (max-width: 900px) { .ccd-grid { grid-template-columns: 1fr; height: auto; grid-template-rows: 380px 380px; } }
+.alg-lab { display: block; border: 1px solid var(--line); border-radius: var(--radius); touch-action: none; cursor: crosshair; }
+.alg-lab-out { font-variant-numeric: tabular-nums; margin-top: 6px; }
+.alg-lab-out > div { margin: 2px 0; }
+.alg-ladder { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; max-width: 560px; }
+.alg-ladder-row { display: grid; grid-template-columns: 64px 70px 1fr 70px; gap: 8px; align-items: center; font-size: 12.5px; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 4px; }
+.alg-ladder-row.on { background: var(--surface-2); font-weight: 600; }
+.alg-bar { height: 10px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.alg-bar i { display: block; height: 100%; }
+
+/* "Interesting only" filter toggle */
+.interesting-toggle { display: inline-flex; gap: 4px; align-items: center; }
+.interesting-toggle .check { margin-bottom: 0; }
+.interesting-toggle .help-link { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid currentColor; font-size: 11px; opacity: 0.7; text-decoration: none; }
+.interesting-toggle .help-link:hover { opacity: 1; }

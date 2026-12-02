@@ -216,6 +216,7 @@ export function mountMultiwayGallery(root: HTMLElement, q: URLSearchParams): () 
     label: (n) => formatMWRules(rulesFromNumber(n, count)).replace(/ -> /g, '→'),
     aspect: 1,
     classes: CLASSES,
+    boring: ['finite'],
     classify: (n) => classifyMultiway(graphOf(n, 8)),
     scan: async (out, progress, cancelled) => {
       await chunked(total, (n) => { out[n] = CLASSES.findIndex((c) => c.key === classifyMultiway(graphOf(n, 8))); }, progress, cancelled);

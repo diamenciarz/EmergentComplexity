@@ -1,6 +1,7 @@
 import { ECA, TCA3 } from '../categories/registry';
 import { forceCurveWidget, motifDemos, oneColourDemo, symmetryDemo } from './particles';
 import { seasonWidget } from './game';
+import { errorLadder, sweptLab } from './algorithms';
 import { activationShapes, convolutionWidget, flickerDemo, growthWidget, lifeTable, orbiumVariants, presetDemos, ringKernelWidget } from './conv';
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { MACHINE_TOPICS } from './machineTopics';
@@ -25,7 +26,7 @@ export interface Topic {
   title: string;
   summary: string;
   /** Section on the Learn index. */
-  section: 'Foundations' | 'Cellular automata' | 'Machines' | 'Rewriting systems' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Big ideas';
+  section: 'Foundations' | 'Cellular automata' | 'Machines' | 'Rewriting systems' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Algorithms' | 'Big ideas';
   blocks: Block[];
 }
 
@@ -427,6 +428,75 @@ export const TOPICS: Topic[] = [
   ...MACHINE_TOPICS,
   ...STRING_TOPICS,
   {
+    id: 'cluster-lod',
+    section: 'Algorithms',
+    title: 'Cluster LOD, the Nanite way',
+    summary: 'How Unreal Engine 5 draws billions of triangles: a hierarchy of simplified clusters, and a per-frame cut chosen by error in pixels.',
+    blocks: [
+      'A game world has far more triangles than a screen has pixels. A rock close to the camera needs every detail; the same rock a kilometre away covers a few pixels, and drawing its million triangles is wasted work. Showing simpler versions of distant things is called [[level-of-detail|level of detail]] (LOD).',
+      'The classic way is a handful of whole-mesh versions (LOD0, LOD1, LOD2…) swapped by distance. That has two problems: you see the swap (“popping”), and one big object, like a terrain or a cliff, is close to the camera at one end and far at the other, so no single version is right for all of it. Unreal Engine 5’s **Nanite** fixes both by choosing detail per small patch of the mesh, and does it so that patches of different detail still fit together without [[lod-crack|cracks]].',
+      { h: '1. Cut the mesh into clusters' },
+      'First the full mesh is cut into [[lod-cluster|clusters]] of about 128 neighbouring triangles (the explorer uses 32 so you can see them). Clusters are the unit of everything that follows: they are simplified, chosen and drawn whole, which suits the GPU, which likes doing the same thing to big batches.',
+      { h: '2. Group, lock, simplify, split' },
+      'To make the next, coarser level, neighbouring clusters are put into [[cluster-group|groups]] of about four. Each group is merged into one patch and simplified to half its triangles by [[edge-collapse|edge collapses]]: an edge shrinks to a point, its two triangles vanish, and the surface is re-stitched around it. Each collapse is chosen to change the shape as little as possible.',
+      'The key rule: the vertices on the group’s outer border are [[locked-border|locked]]. Whatever happens inside, the border stays exactly as it was, so the simplified group still fits its neighbours, whether they are simplified or not. Then the simplified patch is split into new clusters, which become the next level up.',
+      'If the groups were the same every time, the locked borders would stay locked forever and the mesh could never get very simple. So at every level the clusters are grouped afresh, preferring clusters that share long borders. Last level’s locked border usually ends up in the *middle* of a new group, where it can finally be simplified.',
+      { h: '3. A DAG, not a tree' },
+      'Repeating this until one cluster is left gives a [[cluster-dag|directed acyclic graph]]. It is not a tree because a group takes several clusters in and gives several out: a cluster at level 2 can be made from parts of clusters that came from different groups at level 1. Every node stores two numbers: the error introduced by simplifying (here, the largest height difference from the original terrain), and a bounding sphere around everything it covers.',
+      { h: '4. Choose a cut every frame' },
+      'At run time, each group’s error is turned into [[screen-space-error|pixels]]: error × (pixels per unit at distance 1) / distance from the camera to the group’s sphere. A cluster is drawn when its own group’s error is at most the allowed number of pixels (about one), *and* the error of the group that would replace it is more. That choice is a [[lod-cut|cut]] through the DAG: fine clusters near the camera, coarse far away.',
+      { widget: () => errorLadder() },
+      'Two details make the cut safe. All clusters that came out of one group use the *same* error and sphere, so they always decide together: either the whole group’s output is drawn, or the whole group’s input. And errors and spheres are made to grow monotonically up the DAG, so no region can end up with both a parent and its child, or neither. Together with the locked borders, that means no holes, ever.',
+      { h: 'What the real thing adds' },
+      { list: [
+        '**Streaming:** only the clusters a frame needs are kept in GPU memory, loaded from disk on demand, like virtual textures.',
+        '**GPU selection:** a compute shader walks the DAG for every instance every frame, with culling of hidden clusters.',
+        '**A software rasterizer:** pixel-sized triangles are slow on the GPU’s triangle hardware, so Nanite draws small triangles with its own compute-shader rasterizer and writes triangle ids into a visibility buffer, shading pixels afterwards.',
+        '**Better error measures:** real meshes use quadric error (the squared distance to the original surface’s planes), and the clusters are split with a graph partitioner (METIS) rather than the simple region growing used here.',
+      ] },
+      { tryit: [
+        { label: 'Fly over a terrain and watch the cut follow you', href: '#/cluster-lod' },
+        { label: 'Step through the build, level by level', href: '#/cluster-lod?tab=build' },
+        { label: 'Break it: simplify chunks separately and see cracks', href: '#/cluster-lod?mode=chunks&px=2' },
+        { label: 'Lock chunk borders instead: no cracks, but it stalls', href: '#/cluster-lod?mode=locked-chunks&px=8' },
+      ] },
+    ],
+  },
+  {
+    id: 'ccd',
+    section: 'Algorithms',
+    title: 'Swept collisions, step by step',
+    summary: 'Why fast things pass through thin walls in games, and how testing the path instead of the landing spot fixes it.',
+    blocks: [
+      'A physics engine moves things in steps. Each step, a particle jumps from where it is, P0, to where its velocity takes it, P1 = P0 + v·Δt. Nothing happens in between: the particle is never *at* the points between P0 and P1.',
+      { h: 'Tunneling' },
+      'The simplest collision test, the **discrete** one, only looks at P1: is the particle overlapping a wall now? If yes, push it out. That works while each step is shorter than the thing being hit. But when a step is longer than the particle plus the wall, it can start on one side and land on the other without ever overlapping. That is [[tunneling]], the reason bullets went through thin walls in older games.',
+      'You can make steps shorter (more steps per second), but that costs time on every object, every frame, just in case. The fix games use is **continuous collision detection** ([[ccd|CCD]]).',
+      { h: 'The swept test' },
+      'Treat the step itself as a line segment, P0→P1, and ask whether it crosses the wall A→B. Any point on the step is P0 + t·d with d = P1 − P0 and t from 0 to 1, and any point on the wall is A + s·e with e = B − A. They meet where',
+      { note: 'P0 + t·d = A + s·e' },
+      'Two unknowns, two equations (x and y). The neat way to solve it uses the [[cross-product-2d|2D cross product]], cross(u, v) = u.x·v.y − u.y·v.x, which is zero for parallel vectors. Crossing both sides with e removes s, and crossing with d removes t:',
+      { note: 't = cross(A − P0, e) / cross(d, e)' },
+      { note: 's = cross(A − P0, d) / cross(d, e)' },
+      'If both t and s are between 0 and 1, the step crosses the wall, and t says how far along the step it happened. If cross(d, e) = 0 the two are parallel and can’t cross. Drag the points to try it:',
+      { widget: () => sweptLab() },
+      { h: 'The response' },
+      'Move the particle to the hit point, backed off by a tiny margin so it stays on its own side. Then change its velocity using the wall’s normal n (a unit vector at right angles to the wall, pointing back towards where the particle came from):',
+      { note: 'v′ = v − (1 + bounce)·(v·n)·n' },
+      'v·n is how fast the particle goes into the wall. Subtracting it once ([[restitution|bounce]] = 0) leaves only the sliding part; subtracting it twice (bounce = 1) reverses it, a perfect bounce. The particle then uses the rest of its step, 1 − t, with the new velocity, which may hit another wall, so the test repeats a few times.',
+      { h: 'Moving walls' },
+      'A spinning blade moves during the step too. Testing against where the blade is at the end of the step misses the case where the blade sweeps *over* a particle that is standing still. One fix is to work in the wall’s frame of reference: subtract the wall’s motion from the particle’s. When the wall’s ends move during the step, “the particle is on the wall’s line” becomes cross(P(t) − A(t), B(t) − A(t)) = 0, which is a quadratic equation in t: solve it and take the earliest root where s is in 0…1. On a hit, the bounce uses the velocity relative to the wall, so a blade can bat particles away. Another common fix is sub-stepping: cutting the step into smaller pieces when things move fast.',
+      { h: 'Don’t test everything: the broad phase' },
+      'Testing every particle against every wall is too slow with thousands of each. So first comes a [[broad-phase|broad phase]]: the walls are sorted into a grid of cells, and each particle walks the cells its step passes through (a grid walk, the same one used for ray tracing voxels) and tests only the walls listed there. On the GPU this is one thread per particle. The explorer shows how many walls each step actually tests.',
+      { tryit: [
+        { label: 'Discrete vs swept, side by side', href: '#/ccd' },
+        { label: 'Slow motion: watch particles hop over the thin wall', href: '#/ccd?slow=0.05&hz=20' },
+        { label: 'A swept test that ignores the blade’s motion', href: '#/ccd?a=swept&b=swept-moving&spin=1.5' },
+        { label: 'Fix the discrete test by taking many small steps', href: '#/ccd?hz=240&speed=1' },
+      ] },
+    ],
+  },
+  {
     id: 'irreducibility',
     section: 'Big ideas',
     title: 'Randomness, universality and irreducibility',
@@ -460,6 +530,36 @@ export const TOPICS: Topic[] = [
         '**Bookmark as you go.** A bookmark stores the rule, the start and the random [[seed]], so ▶ Replay shows exactly what you saw. Add a note about why it caught your eye.',
         '**For hypergraphs**, start from self-loops, then try a different initial state. Watch the dimension readout as the generations go by, and switch to 3D when a flat layout looks tangled.',
         '**Make a hypothesis, then check it in the gallery:** “rules whose number is odd always flicker” is easy to test, and a good way to learn the numbering.',
+      ] },
+    ],
+  },
+  {
+    id: 'interesting',
+    section: 'Foundations',
+    title: 'Hiding boring rules',
+    summary: 'How the “Interesting only” filter decides that a rule, seed or kernel is boring, family by family.',
+    blocks: [
+      'In almost every [[rule-space]] in this app most rules do something dull: they die out, turn one colour, freeze, fall into a short loop or stop growing after a few steps. The **Interesting only** checkbox, on by default in every gallery, hides those, and the 🎲 random buttons keep drawing until they find one that passes (they give up after a fraction of a second and tell you so). Untick it anywhere to see everything; the choice is remembered across the app.',
+      'Each test is deliberately cheap: a short run, often on a small grid, followed by one simple measurement. That makes it fast enough to check thousands of rules while a page loads, but it is a guess, not a proof. A rule with a very long transient (like code 1599, which looks random for thousands of steps) can fool it either way. The number of hidden items is shown next to the checkbox.',
+      { h: 'Cellular automata' },
+      'Each rule runs for 300 steps from a random ring of 151 cells, the same run behind the coloured dots in the galleries. If the last two rows are a single colour the rule is **uniform** ([[class]] 1). If the last rows repeat after at most 24 steps, allowing a shift sideways, it is **repetitive** (class 2): stripes, fixed blocks, or patterns that just slide. Both are hidden. What is left is classes 3 and 4, irregular and complex. Choose a boring behaviour in the *Show* menu to see those again.',
+      { h: 'Turing machines and mobile automata' },
+      'A head that changes one cell per step is judged by how fast the region it has visited widens (see [Head motion and behaviour](#/learn/machine-behaviour)). If the width stopped growing between the middle and the end of the run, the head is trapped in a loop: hidden. If it doubled when time doubled, the head is marching steadily to one side, leaving a repetitive trail: hidden. Only **uneven growth**, the nested and random-looking machines, stays.',
+      { h: 'Tag systems and register machines' },
+      'A tag system is boring if its sequence **dies out** (becomes too short to continue), comes back to a state it has been in before (**repeats**) or grows at a perfectly steady rate. A register machine is boring if its registers **repeat** or **grow steadily**. Only irregular growth is kept.',
+      { h: 'Substitution and multiway systems' },
+      'A substitution rule is hidden if its sequence **stays short** or ends up **one colour**; nested and random-looking rules are kept, because nesting is one of the interesting kinds of regularity. A multiway system is hidden if it only ever reaches **finitely many states**: its graph stops growing.',
+      { h: 'Hypergraph rules' },
+      'Each random rule runs for 10 generations from its [[minimal-init|minimal initial state]] (at most 400 edges). It is hidden if it **stops**: no part of the hypergraph matches the left side any more, a fixed point. It is hidden if it grows by only a fixed **one or two edges per generation**, which draws a plain chain or fan. It is also hidden if it **falls apart**, when the biggest connected piece holds fewer than half of the edges or there are many small pieces (the rule just makes disjoint copies of a small motif), or if one **hub** vertex touches more than half of the edges, or two touch more than two thirds (everything piles onto one or two stars). Rules that keep growing as one connected, spread-out structure stay.',
+      { h: 'Convolution automata' },
+      'Each random [[kernel]] runs with the chosen [[activation-function]] on a 48 × 48 grid from noise for 120 steps (about 15 ms). It is hidden if it **dies out** (no cell brighter than 0.05), **fills up** (mean brightness above 0.985) or **freezes**: the grid barely changes between two readings two steps apart, which also catches patterns that just blink back and forth. The quick run agrees with the gallery’s full 96 × 96 run about 97% of the time. Some activations, like Game of Life, almost never survive random noise, so the gallery may come up empty. Lenia creatures are hand-picked and never hidden.',
+      { h: 'Particle Life' },
+      'Two tests. First, the [[attraction-matrix]] itself: if colour i feels colour j about as strongly as j feels i, the forces have an energy that friction can only lower, so the world always settles into still or jiggling clumps. The filter measures how [[non-reciprocal]] the matrix is, from 0 (symmetric) to 1, and hides anything below 0.25. Second, a quick run (250 particles, 300 steps, about 60 ms) is hidden if the particles end up frozen still. Ticking *Symmetric only* in the gallery skips the first test, so you can still look for the rare symmetric matrices that keep jiggling.',
+      { note: 'The tests are on the cautious side: they would rather show you a dull rule now and then than hide an interesting one. When in doubt, untick the box and look for yourself.' },
+      { tryit: [
+        { label: 'Elementary rules, boring ones hidden', href: '#/eca/gallery?init=random&t=60' },
+        { label: 'Random hypergraph rules that keep growing', href: '#/hypergraph/gallery' },
+        { label: 'Particle Life matrices that keep moving', href: '#/particle-life/gallery' },
       ] },
     ],
   },
