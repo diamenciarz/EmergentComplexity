@@ -39,8 +39,12 @@ const EOFF = MAX_CELLS + 1;
 /** Plant vertex slots (plants × cap), then flyer slots. */
 export const MAX_STATIC = 9 * 110;
 export const MAX_FLYERS = 480;
-export const MAX_EXTRA = MAX_STATIC + MAX_FLYERS;
+/** Plant edges, as collision segments: centre in xy, half-vector to one end in zw. */
+export const EDGE_BASE = MAX_STATIC + MAX_FLYERS;
+export const MAX_EDGES = 9 * 220;
+export const MAX_EXTRA = EDGE_BASE + MAX_EDGES;
 export const EMPTY = 15;
+export const EDGE = 14;
 export const FLYER_BIT = 16;
 export const packExtra = (colour: number, flyer: boolean, feed: number, index: number) => (colour & 15) | (flyer ? FLYER_BIT : 0) | ((feed & 7) << 5) | (index << 8);
 
@@ -55,10 +59,16 @@ const C_TOUCH = C_HITS + MAX_BULLETS;
 /** Then, per plant vertex slot, the summed push particles gave it (x, y), as wrapping fixed-point integers. */
 const C_PUSH = C_TOUCH + MAX_STATIC;
 export const PUSH_SCALE = 1e7;
-const COUNTERS = C_PUSH + 2 * MAX_STATIC;
+/** Then per edge slot, how many particle-steps red particles spent pressing on it (wear). */
+const C_EDGE = C_PUSH + 2 * MAX_STATIC;
+const COUNTERS = C_EDGE + MAX_EDGES;
 
 /** Flocking parameters, in units of the interaction radius r and world widths per time unit. */
-export const FLOCK = { sight: 1.2, personal: 0.4, maxSpeed: 0.075, minSpeed: 0.035, align: 3, cohere: 1.1, separate: 2, avoid: 3, flee: 4 };
+export const FLOCK = { sight: 1.2, personal: 0.4, maxSpeed: 0.075, minSpeed: 0.035, align: 3, cohere: 1.1, separate: 2, avoid: 3, flee: 4, particles: 0.25 };
+/** Collision radius of particles and flyers against plant edges, as a fraction of r. */
+export const EDGE_RADIUS = 0.12;
+/** Speed into an edge (in r per time unit) that counts as an impact that wears it. */
+export const IMPACT_SPEED = 2;
 
 const scanKernel = (name: string, off: number) => /* wgsl */ `
 @compute @workgroup_size(256) fn ${name}(@builtin(local_invocation_id) lid: vec3u) {
@@ -174,6 +184,61 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
   return u32(((c0.x + ox + g) % g) * g + (c0.y + oy + g) % g);
 }
 
+/**
+ * Swept collision with plant edges: the move from x0 by step is checked against every edge in the
+ * 3×3 nearby cells. If it would cross an edge, or end closer than rho to it, it is stopped at distance
+ * rho on the side it came from, and the velocity loses its component into the edge, so nothing tunnels
+ * through however large its step. With wear, each contact counts towards breaking the edge.
+ */
+fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f {
+  var d = stepIn;
+  var v = vIn;
+  let c0 = vec2i(cellXY(x0));
+  var lo = -1;
+  var hi = 1;
+  if (P.g < 3u) { lo = 0; hi = i32(P.g) - 1; }
+  for (var ox = lo; ox <= hi; ox++) {
+    for (var oy = lo; oy <= hi; oy++) {
+      let c = cellRange(c0, ox, oy);
+      let ee = starts[${EOFF}u + c + 1u];
+      for (var s = starts[${EOFF}u + c]; s < ee; s++) {
+        let info = TB[P.n + s];
+        if ((info & 15u) != ${EDGE}u) { continue; }
+        let e = B[P.n + s];
+        let m = wrapd(e.xy - x0);
+        let a = m - e.zw;
+        let ev = 2.0 * e.zw;
+        let L2 = dot(ev, ev);
+        if (L2 < 1e-12) { continue; }
+        let nrm = vec2f(-ev.y, ev.x) / sqrt(L2);
+        let s0 = dot(-a, nrm);
+        let s1 = dot(d - a, nrm);
+        var hit = false;
+        if (s0 * s1 < 0.0) {
+          let p = d * (s0 / (s0 - s1));
+          let t = dot(p - a, ev) / L2;
+          hit = t >= 0.0 && t <= 1.0;
+        }
+        if (!hit && abs(s1) < rho) {
+          let t = dot(d - a, ev) / L2;
+          hit = t >= 0.0 && t <= 1.0;
+        }
+        if (hit) {
+          var side = sign(s0);
+          if (side == 0.0) { side = -sign(s1); }
+          if (side == 0.0) { side = 1.0; }
+          d += nrm * (side * rho - s1);
+          let vn = dot(v, nrm);
+          if (vn * side < 0.0) { v -= nrm * vn; }
+          // Wear counts real impacts only: particles resting against an edge don't erode it.
+          if (wear && -vn * side > P.r * G.flock[2].w) { atomicAdd(&C[${C_EDGE}u + (info >> 8u) - ${EDGE_BASE}u], 1u); }
+        }
+      }
+    }
+  }
+  return vec4f(d, v);
+}
+
 /** Flyers: classic boids (separation, alignment, cohesion) among themselves, steering round plants and away from the ship. */
 @compute @workgroup_size(64) fn flock(@builtin(global_invocation_id) id: vec3u) {
   let j = G.info.w + id.x;
@@ -198,7 +263,7 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
       for (var s = starts[${EOFF}u + c]; s < e; s++) {
         let o = B[P.n + s];
         let info = TB[P.n + s];
-        if ((info >> 8u) == j) { continue; }
+        if ((info >> 8u) == j || (info & 15u) == ${EDGE}u) { continue; }
         let d = wrapd(o.xy - me.xy);
         let dist = length(d);
         if (dist <= 0.0 || dist > sight) { continue; }
@@ -211,7 +276,20 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
       }
     }
   }
-  var acc = sep * G.flock[1].z + avoid * G.flock[1].w;
+  // Flyers feel the particles too, but only weakly, through the flyer row of the matrix.
+  var pf = vec2f(0.0);
+  for (var ox = lo; ox <= hi; ox++) {
+    for (var oy = lo; oy <= hi; oy++) {
+      let c = cellRange(c0, ox, oy);
+      let e = starts[c + 1u];
+      for (var s = starts[c]; s < e; s++) {
+        let d = wrapd(B[s].xy - me.xy);
+        let dist = length(d);
+        if (dist > 0.0 && dist < P.r) { pf += d / dist * curve(dist / P.r, M[${FLYER}u * P.k + TB[s]]); }
+      }
+    }
+  }
+  var acc = sep * G.flock[1].z + avoid * G.flock[1].w + pf * G.flock[2].y;
   if (mates > 0.0) {
     acc += (avgV / mates - me.zw) * G.flock[1].x / P.r * 0.02;
     acc += (centre / mates) * G.flock[1].y / P.r * 0.5;
@@ -224,9 +302,10 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
   let maxS = G.flock[0].z;
   let minS = G.flock[0].w;
   if (sp > maxS) { v = v / sp * maxS; } else if (sp < minS && sp > 0.0) { v = v / sp * minS; } else if (sp == 0.0) { v = vec2f(minS, 0.0); }
-  var x = me.xy + v * P.dt;
+  let cr = collide(me.xy, v * P.dt, v, P.r * G.flock[2].z, false);
+  var x = me.xy + cr.xy;
   x = x - floor(x);
-  A[P.n + j] = vec4f(x, v);
+  A[P.n + j] = vec4f(x, cr.zw);
 }
 
 @compute @workgroup_size(256) fn forces(@builtin(global_invocation_id) id: vec3u) {
@@ -258,6 +337,7 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
       let ee = starts[${EOFF}u + c + 1u];
       for (var s = starts[${EOFF}u + c]; s < ee; s++) {
         let info = TB[P.n + s];
+        if ((info & 15u) == ${EDGE}u) { continue; }
         let d = wrapd(B[P.n + s].xy - pi.xy);
         let dist = length(d);
         if (dist > 0.0 && dist < P.r) {
@@ -314,8 +394,10 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
   if (eaten) {
     A[i] = vec4f(respawn(i), 0.0, 0.0);
   } else {
-    let v = pi.zw * P.fric + f * (P.r * P.force * P.dt);
-    var x = pi.xy + v * P.dt;
+    let v0 = pi.zw * P.fric + f * (P.r * P.force * P.dt);
+    let cr = collide(pi.xy, v0 * P.dt, v0, P.r * G.flock[2].z, ti == ${HAZARD}u);
+    let v = cr.zw;
+    var x = pi.xy + cr.xy;
     x = x - floor(x);
     x = select(x, vec2f(0.0), x >= vec2f(1.0));
     A[i] = vec4f(x, v);
@@ -340,7 +422,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   let info = TA[i];
   let t = info & 15u;
   var o: VO;
-  if (t == ${EMPTY}u) { o.pos = vec4f(2.0, 2.0, 0.0, 1.0); return o; }
+  if (t >= ${EDGE}u) { o.pos = vec4f(2.0, 2.0, 0.0, 1.0); return o; }
   // Hazards, food and ammo get a soft halo so they read at a glance; flyers are drawn larger.
   var glow = 0.0;
   if (t <= 2u) { glow = 1.0; }
@@ -369,7 +451,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
-export interface Counters { bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array }
+export interface Counters { bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -522,7 +604,7 @@ export class GameGpu {
     this.device.queue.writeBuffer(this.A, (this.n + MAX_STATIC) * 16, a);
     this.device.queue.writeBuffer(this.TA, (this.n + MAX_STATIC) * 4, t);
     this.flyers = m;
-    this.extras = MAX_STATIC + m;
+    this.extras = MAX_EXTRA;
   }
 
   /** Per-frame inputs: the current matrix and ship reactions, the ship and the bullets. */
@@ -535,7 +617,7 @@ export class GameGpu {
     f.set([sx, sy, SHIP.reach * w.r, SHIP.radius, SHIP.pull, SHIP.bulletRadius, exclusion, alive ? 1 : 0]);
     u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length); u[10] = this.extras; u[11] = MAX_STATIC;
     f.set(ship.slice(0, 8), 12);
-    f.set([FLOCK.sight, FLOCK.personal, FLOCK.maxSpeed, FLOCK.minSpeed, FLOCK.align, FLOCK.cohere, FLOCK.separate, FLOCK.avoid, FLOCK.flee, 0, 0, 0], 20);
+    f.set([FLOCK.sight, FLOCK.personal, FLOCK.maxSpeed, FLOCK.minSpeed, FLOCK.align, FLOCK.cohere, FLOCK.separate, FLOCK.avoid, FLOCK.flee, FLOCK.particles, EDGE_RADIUS, IMPACT_SPEED], 20);
     bullets.slice(0, MAX_BULLETS).forEach((b, i) => { f.set([b.x, b.y, b.slot], 32 + i * 4); u[35 + i * 4] = b.uid >>> 0; });
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
@@ -606,7 +688,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC) };
+      return { bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES) };
     } catch {
       return null;
     } finally {
@@ -660,6 +742,12 @@ export class GameGpu {
     const t0 = performance.now();
     await this.device.queue.onSubmittedWorkDone();
     return performance.now() - t0;
+  }
+
+  /** Writes plant edges into edge slots [from, from + n): centre and half-vector per edge, and info words. */
+  setEdges(from: number, seg: Float32Array<ArrayBuffer>, info: Uint32Array<ArrayBuffer>): void {
+    this.device.queue.writeBuffer(this.A, (this.n + EDGE_BASE + from) * 16, seg);
+    this.device.queue.writeBuffer(this.TA, (this.n + EDGE_BASE + from) * 4, info);
   }
 
   /** Makes the extras active up to the end of the plant slots even before flyers are placed. */

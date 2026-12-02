@@ -42,6 +42,13 @@ export const PLANT = {
   anchorAge: 120,
   /** Particle-steps of contact (any amount of feeding) after which a vertex takes root. */
   anchorTouch: 1200,
+  /** Collision slots per plant for its edges. */
+  edgeCap: 220,
+  /** Edge health: one point per red particle impact; a bullet takes `bulletDamage`. */
+  edgeHp: 1500,
+  bulletDamage: 550,
+  /** Seconds a cut-off piece drifts before it takes root. */
+  cutRoot: 30,
   /** How far a push from particles moves a vertex: plants are heavier than particles. */
   pushGain: 0.25,
   /** Ship: unanchored vertices within this many ship radii are shoved aside. */
@@ -55,6 +62,12 @@ export interface Plant {
   /** Edges as vertex ids, and the tick each edge was made. */
   edges: number[][];
   born: number[];
+  /** Per edge: its GPU collision slot (0..EDGE_CAP-1 within this plant, −1 if none was free) and its health. */
+  eslot: number[];
+  ehp: number[];
+  freeSlots: number[];
+  /** Vertex slot → tick it was cut off from every anchored vertex (it takes root where it drifts to). */
+  cutAt: Map<number, number>;
   /** Vertex id → slot (0..cap-1) within this plant. */
   slot: Map<number, number>;
   ids: number[];
@@ -91,7 +104,7 @@ export function makePlants(seed: number, r: number, count?: number): Plant[] {
   for (let p = 0; p < n; p++) {
     const def = PLANT_RULES[Math.floor(rand() * PLANT_RULES.length)];
     const plant: Plant = {
-      id: p, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], vborn: [],
+      id: p, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], vborn: [],
       feed: [2, 3, 4][Math.floor(rand() * 3)], root: 0, rootX: rand(), rootY: rand(), nextId: 0, rand: rng(Math.floor(rand() * 2 ** 31)), lastTouch: [], growthEvents: 0, heat: 1,
     };
     for (const e of def.init) addEdge(plant, e.slice(), 0, r);
@@ -139,6 +152,18 @@ function addEdge(p: Plant, e: number[], tick: number, r: number): void {
   for (const v of e) addVertex(p, v, e, r, tick);
   p.edges.push(e);
   p.born.push(tick);
+  p.eslot.push(p.freeSlots.pop() ?? -1);
+  p.ehp.push(PLANT.edgeHp);
+}
+
+/** Removes edges by index, giving their collision slots back. */
+function dropEdges(p: Plant, drop: (i: number) => boolean): void {
+  const keep: boolean[] = p.edges.map((_, i) => !drop(i));
+  p.edges.forEach((_, i) => { if (!keep[i] && p.eslot[i] >= 0) p.freeSlots.push(p.eslot[i]); });
+  p.edges = p.edges.filter((_, i) => keep[i]);
+  p.born = p.born.filter((_, i) => keep[i]);
+  p.eslot = p.eslot.filter((_, i) => keep[i]);
+  p.ehp = p.ehp.filter((_, i) => keep[i]);
 }
 
 /**
@@ -187,9 +212,7 @@ export function grow(p: Plant, v: number, tick: number, r: number, force = false
   }
   const fresh = new Map<string, number>();
   const produced = p.rule.rhs.map((pat) => pat.map((x) => bind.get(x) ?? fresh.get(x) ?? (fresh.set(x, p.nextId++), fresh.get(x)!)));
-  const keep = p.edges.map((_, i) => !chosen.includes(i));
-  p.edges = p.edges.filter((_, i) => keep[i]);
-  p.born = p.born.filter((_, i) => keep[i]);
+  dropEdges(p, (i) => chosen.includes(i));
   for (const e of produced) addEdge(p, e, tick, r);
   p.growthEvents++;
   p.heat = 1;
@@ -251,8 +274,12 @@ export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: nu
   for (const p of plants) {
     for (let s = 0; s < p.ids.length; s++) {
       const total = touches[p.id * PLANT.cap + s] ?? 0;
-      // Old or well-fed vertices take root.
-      if (!p.anchored[s] && (total >= PLANT.anchorTouch || tick - p.vborn[s] >= PLANT.anchorAge * TICKS_PER_SECOND)) p.anchored[s] = true;
+      // Old, well-fed or long-adrift vertices take root.
+      const cut = p.cutAt.get(s);
+      if (!p.anchored[s] && (total >= PLANT.anchorTouch || tick - p.vborn[s] >= PLANT.anchorAge * TICKS_PER_SECOND || (cut !== undefined && tick - cut >= PLANT.cutRoot * TICKS_PER_SECOND))) {
+        p.anchored[s] = true;
+        p.cutAt.delete(s);
+      }
       if (total - p.lastTouch[s] < PLANT.hunger) continue;
       p.lastTouch[s] = total;
       if (grow(p, p.ids[s], tick, r)) grew++;
@@ -298,4 +325,105 @@ export function pushPlant(p: Plant, dx: Float64Array, dy: Float64Array, shipX: n
   }
   if (moved) p.heat = Math.max(p.heat, 0.01);
   return moved;
+}
+
+/**
+ * Wears edges down: `wear(plant, slot)` returns the damage an edge's collision slot took since the last
+ * call (red particles pressing on it, counted on the GPU). Edges at zero health break. Pieces that are
+ * left with no anchored vertex drift free and take root after a while. Returns the number of edges broken.
+ */
+export function damagePlants(plants: Plant[], wear: (p: Plant, slot: number) => number, tick: number): number {
+  let broken = 0;
+  for (const p of plants) {
+    let any = false;
+    p.edges.forEach((_, i) => {
+      if (p.eslot[i] >= 0) p.ehp[i] -= wear(p, p.eslot[i]);
+      if (p.ehp[i] <= 0) any = true;
+    });
+    if (!any) continue;
+    const before = p.edges.length;
+    dropEdges(p, (i) => p.ehp[i] <= 0);
+    broken += before - p.edges.length;
+    markCutOff(p, tick);
+    p.heat = Math.max(p.heat, 0.01);
+  }
+  return broken;
+}
+
+/** Flags vertices that no longer connect to any anchored vertex, so they can take root later. */
+export function markCutOff(p: Plant, tick: number): void {
+  const n = p.ids.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  for (const e of p.edges) for (let j = 0; j + 1 < e.length; j++) parent[find(p.slot.get(e[j])!)] = find(p.slot.get(e[j + 1])!);
+  const rooted = new Set<number>();
+  for (let s = 0; s < n; s++) if (p.anchored[s]) rooted.add(find(s));
+  for (let s = 0; s < n; s++) if (!rooted.has(find(s)) && !p.cutAt.has(s)) p.cutAt.set(s, tick);
+}
+
+/** Damages one edge directly (a bullet hit). Returns true if it broke. */
+export function hitEdge(p: Plant, i: number, damage: number, tick: number): boolean {
+  p.ehp[i] -= damage;
+  if (p.ehp[i] > 0) return false;
+  dropEdges(p, (k) => k === i);
+  markCutOff(p, tick);
+  p.heat = Math.max(p.heat, 0.01);
+  return true;
+}
+
+/** The two ends of edge i, as world positions (b given relative to a, unwrapped). Null for a loop. */
+export function edgeEnds(p: Plant, i: number): [number, number, number, number] | null {
+  const e = p.edges[i];
+  const a = p.slot.get(e[0])!, b = p.slot.get(e[e.length - 1])!;
+  if (a === b) return null;
+  return [p.xs[a], p.ys[a], p.xs[a] + wrapd(p.xs[b] - p.xs[a]), p.ys[a] + wrapd(p.ys[b] - p.ys[a])];
+}
+
+/** Rough bounding circle of a plant, for skipping far-away plants in collision checks. */
+export function plantBounds(p: Plant): { x: number; y: number; r: number } {
+  let r = 0;
+  for (let s = 0; s < p.ids.length; s++) r = Math.max(r, Math.hypot(wrapd(p.xs[s] - p.rootX), wrapd(p.ys[s] - p.rootY)));
+  return { x: p.rootX, y: p.rootY, r };
+}
+
+export interface EdgeHit { plant: Plant; edge: number }
+
+/**
+ * Swept collision of a moving circle (the cell or a bullet) with plant edges: the move from (x, y) by
+ * (dx, dy) is stopped at distance `rad` from any edge it would cross or touch, and the velocity loses its
+ * component into the edge. Same rule as the GPU uses for particles. Returns the edges hit.
+ */
+export function sweepEdges(plants: Plant[], bounds: { x: number; y: number; r: number }[], pos: { x: number; y: number; vx: number; vy: number }, dx: number, dy: number, rad: number): { dx: number; dy: number; hits: EdgeHit[] } {
+  const hits: EdgeHit[] = [];
+  plants.forEach((p, pi) => {
+    const b = bounds[pi];
+    if (Math.hypot(wrapd(pos.x - b.x), wrapd(pos.y - b.y)) > b.r + rad + Math.hypot(dx, dy) + 0.01) return;
+    for (let i = 0; i < p.edges.length; i++) {
+      const ends = edgeEnds(p, i);
+      if (!ends) continue;
+      const ax = wrapd(ends[0] - pos.x), ay = wrapd(ends[1] - pos.y);
+      const bx = ax + (ends[2] - ends[0]), by = ay + (ends[3] - ends[1]);
+      const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey;
+      if (L2 < 1e-14) continue;
+      const L = Math.sqrt(L2), nx = -ey / L, ny = ex / L;
+      const s0 = -ax * nx - ay * ny, s1 = (dx - ax) * nx + (dy - ay) * ny;
+      let hit = false;
+      if (s0 * s1 < 0) {
+        const u = s0 / (s0 - s1), px = dx * u, py = dy * u;
+        const t = ((px - ax) * ex + (py - ay) * ey) / L2;
+        hit = t >= 0 && t <= 1;
+      }
+      if (!hit && Math.abs(s1) < rad) {
+        const t = ((dx - ax) * ex + (dy - ay) * ey) / L2;
+        hit = t >= 0 && t <= 1;
+      }
+      if (!hit) continue;
+      let side = Math.sign(s0) || -Math.sign(s1) || 1;
+      dx += nx * (side * rad - s1); dy += ny * (side * rad - s1);
+      const vn = pos.vx * nx + pos.vy * ny;
+      if (vn * side < 0) { pos.vx -= nx * vn; pos.vy -= ny * vn; }
+      hits.push({ plant: p, edge: i });
+    }
+  });
+  return { dx, dy, hits };
 }
