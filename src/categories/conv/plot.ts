@@ -1,0 +1,90 @@
+/** Small SVG line plots for activation, growth and kernel curves. */
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+export interface PlotOptions {
+  width?: number;
+  height?: number;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  xLabel?: string;
+  yLabel?: string;
+  /** Shaded band on the x axis, e.g. the range of sums the kernel can produce. */
+  band?: [number, number];
+  bandLabel?: string;
+  /** Vertical marker lines with labels. */
+  marks?: { x: number; label: string }[];
+  colour?: string;
+  /** Plot isolated points instead of a line (for functions only defined on integers). */
+  integers?: boolean;
+}
+
+function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, text?: string): SVGElementTagNameMap[K] {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+export function plot(fn: (x: number) => number, o: PlotOptions): SVGSVGElement {
+  const W = o.width ?? 280, H = o.height ?? 140;
+  const L = 30, R = 8, T = 8, B = 22;
+  const sx = (x: number) => L + ((x - o.x0) / (o.x1 - o.x0)) * (W - L - R);
+  const sy = (y: number) => T + (1 - (y - o.y0) / (o.y1 - o.y0)) * (H - T - B);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cv-plot', role: 'img' });
+  if (o.band) {
+    const a = Math.max(o.x0, o.band[0]), b = Math.min(o.x1, o.band[1]);
+    if (b > a) {
+      const r = el('rect', { x: sx(a), y: T, width: sx(b) - sx(a), height: H - T - B, class: 'band' });
+      if (o.bandLabel) r.append(el('title', {}, o.bandLabel));
+      svg.append(r);
+    }
+  }
+  // axes and grid
+  for (const y of [o.y0, (o.y0 + o.y1) / 2, o.y1]) {
+    svg.append(el('line', { x1: L, x2: W - R, y1: sy(y), y2: sy(y), class: 'grid' }));
+    svg.append(el('text', { x: L - 4, y: sy(y) + 3.5, 'text-anchor': 'end', class: 'tick' }, fmtTick(y)));
+  }
+  if (o.y0 < 0 && o.y1 > 0) svg.append(el('line', { x1: L, x2: W - R, y1: sy(0), y2: sy(0), class: 'zero' }));
+  if (o.x0 < 0 && o.x1 > 0) svg.append(el('line', { x1: sx(0), x2: sx(0), y1: T, y2: H - B, class: 'zero' }));
+  for (const x of niceTicks(o.x0, o.x1)) svg.append(el('text', { x: sx(x), y: H - B + 13, 'text-anchor': 'middle', class: 'tick' }, fmtTick(x)));
+  if (o.xLabel) svg.append(el('text', { x: W - R, y: H - 1, 'text-anchor': 'end', class: 'axis' }, o.xLabel));
+  for (const m of o.marks ?? []) {
+    if (m.x < o.x0 || m.x > o.x1) continue;
+    svg.append(el('line', { x1: sx(m.x), x2: sx(m.x), y1: T, y2: H - B, class: 'mark' }));
+    svg.append(el('text', { x: sx(m.x) + 3, y: T + 10, class: 'axis' }, m.label));
+  }
+  const clampY = (y: number) => Math.max(o.y0 - (o.y1 - o.y0) * 0.05, Math.min(o.y1 + (o.y1 - o.y0) * 0.05, y));
+  if (o.integers) {
+    for (let x = Math.ceil(o.x0); x <= o.x1; x++) {
+      const y = fn(x);
+      if (Number.isFinite(y)) svg.append(el('circle', { cx: sx(x), cy: sy(clampY(y)), r: 2.6, fill: o.colour ?? 'var(--accent)' }));
+    }
+  } else {
+    let d = '';
+    let pen = false;
+    const N = 240;
+    for (let i = 0; i <= N; i++) {
+      const x = o.x0 + ((o.x1 - o.x0) * i) / N;
+      const y = fn(x);
+      if (!Number.isFinite(y)) { pen = false; continue; }
+      d += `${pen ? 'L' : 'M'}${sx(x).toFixed(1)},${sy(clampY(y)).toFixed(1)}`;
+      pen = true;
+    }
+    svg.append(el('path', { d, fill: 'none', stroke: o.colour ?? 'var(--accent)', 'stroke-width': 2 }));
+  }
+  if (o.yLabel) svg.append(el('text', { x: L + 4, y: T + 10, class: 'axis' }, o.yLabel));
+  return svg;
+}
+
+function niceTicks(a: number, b: number): number[] {
+  const span = b - a;
+  const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].find((s) => span / s <= 6) ?? 10;
+  const out: number[] = [];
+  for (let x = Math.ceil(a / step) * step; x <= b + 1e-9; x += step) out.push(Math.round(x * 1000) / 1000);
+  return out;
+}
+
+const fmtTick = (v: number) => (Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : v.toFixed(Math.abs(v) < 0.1 ? 2 : 1)).replace('-', '−');
