@@ -1,0 +1,142 @@
+import type { Topic } from './topics';
+import { figureRow } from './widgets';
+import { mobileFigure, mobileIconDemo, registerFigure, registerTrace, tagFigure, tagSteps, tmDecoder, tmFigure } from './machines';
+import { decodeProgram } from '../categories/register/model';
+import { EXTENDED_MOBILE_EXAMPLES } from '../categories/mobile/examples';
+
+/** Learn pages for Turing machines, mobile automata, tag systems and register machines. */
+export const MACHINE_TOPICS: Topic[] = [
+  {
+    id: 'turing',
+    section: 'Machines',
+    title: 'Turing machines',
+    summary: 'A head with a few states on an endless tape: the original model of a computer, and its numbered rule space.',
+    blocks: [
+      'In 1936 Alan Turing asked what it means to compute something by following rules, and answered with an imaginary machine. A [[turing-machine]] has a [[tape]] of cells, each holding a colour, and a **head** that sits on one cell. The head has a small internal [[head-state|state]], one of s possibilities, which is its only memory apart from the tape.',
+      { h: 'One step' },
+      { list: [
+        'The head reads the colour of the cell under it.',
+        'Its current state and that colour pick one **case** of the rule.',
+        'The case says which colour to write into the cell, whether to move one cell left or right, and which state to go into.',
+      ] },
+      'With s states and k colours there are s × k cases, and each case has 2 × s × k possible outcomes (k colours to write, 2 directions, s new states). So there are (2sk)^(sk) rules. For s = 2, k = 2 that is 8⁴ = **4,096 machines**; for 2 states and 3 colours it is 12⁶ = 2,985,984.',
+      { h: 'Reading the pictures' },
+      'Each row is the whole tape at one moment, and time runs down the page, exactly like a cellular automaton’s [[spacetime]] picture. The head is the small square drawn inside a cell; its colour is its state (red for state 1, blue for 2, green for 3). The machines start in state 1 on a blank tape.',
+      'The rule itself is drawn as one little picture per case: on top, the head in its state over the colour it reads; below, the colour it leaves behind and the head in its new state, moved left or right. In the explorer you can click these to change the rule.',
+      { h: 'Rule numbers' },
+      'Machines are numbered the way Wolfram’s *TuringMachine* function and *A New Kind of Science* number them, so a number here is the same machine as in the book. Write the number in base 2sk with sk digits. The digits, from most significant, belong to the cases state 1 reading k−1, state 1 reading k−2, … state 1 reading 0, then state 2 reading k−1, and so on. Each digit d says: new state ⌊d / 2k⌋ + 1, write colour ⌊d / 2⌋ mod k, and move right if d is odd, left if it is even. Try it:',
+      { widget: () => tmDecoder(2506) },
+      { h: 'What the 4,096 simplest machines do' },
+      'Run every 2-state, 2-colour machine from a blank tape and almost all of them either run off steadily in one direction or get stuck cycling in a few cells. A dozen do something more interesting, but always in a regular way: a [[nested]] pattern, where the head’s trips get longer and longer in a self-similar rhythm, so the region it has visited grows like the square root of time.',
+      { widget: () => figureRow(tmFigure(2, 2, 2506, 120, 'nested'), tmFigure(2, 2, 2947, 120, 'nested'), tmFigure(2, 2, 1447, 40, 'moves steadily'), tmFigure(2, 2, 3546, 40, 'stuck in 4 cells')) },
+      { h: 'Add one more state or colour' },
+      'With 3 states and 2 colours, or 2 states and 3 colours, the first random-looking machines appear. They are rare, but they are there, and you can find them in the gallery with the *uneven growth* filter. The pictures below use the [[compressed-view]], which keeps only the steps where the head reaches a cell it has never visited, so long runs fit on the page.',
+      { widget: () => figureRow(tmFigure(2, 3, 596440, 1500, 'universal', true), tmFigure(2, 3, 597760, 1500, 'random-looking', true), tmFigure(3, 2, 2139050, 1500, 'nested', true)) },
+      { h: 'The smallest universal Turing machine' },
+      'A machine is [[universality|universal]] if, given the right tape, it can imitate any other machine. Turing showed universal machines exist; the question is how small one can be. Wolfram suggested that the 2-state, 3-colour machine **596440** might be universal, and in 2007 Alex Smith proved it (winning the Wolfram 2,3 Turing Machine Research Prize). Since all 2,2 machines are too simple to compute anything elaborate, this makes 2,3 the smallest possible size for a universal Turing machine.',
+      { note: 'Classic Turing machines have a special *halt* state that stops the run. The machines here, like those in A New Kind of Science, never halt: they just keep going, and the question is what pattern they make.' },
+      { tryit: [
+        { label: 'Machine 2506 in the explorer', href: '#/turing?s=2&k=2&n=2506&t=400', note: 'click a case to change it and watch the number change' },
+        { label: 'All 4,096 two-state machines, uneven growth only', href: '#/turing/gallery?s=2&k=2&filter=growing' },
+        { label: 'The 2,3 machines with uneven growth', href: '#/turing/gallery?s=2&k=3&filter=growing', note: 'about 19,000 of 3 million' },
+        { label: '596440 for 20,000 steps, compressed', href: '#/turing?s=2&k=3&n=596440&t=20000&view=compressed' },
+      ] },
+    ],
+  },
+  {
+    id: 'machine-behaviour',
+    section: 'Machines',
+    title: 'Head motion and behaviour',
+    summary: 'How the app guesses what a Turing machine or mobile automaton does, and the compressed view.',
+    blocks: [
+      'For cellular automata the app sorts rules by looking at the last rows of a random start. A Turing machine or [[mobile-automaton]] changes only one cell per step, so a different test works better: watch **how fast the region the head has visited widens**. The galleries run every rule for a few hundred steps from a blank tape and compare the width of the visited region halfway through with the width at the end.',
+      { list: [
+        '**Stays in a region** (blue): the width stopped growing. The head is trapped and the behaviour is eventually repetitive.',
+        '**Moves steadily** (grey): the width roughly doubled when time doubled. The head marches off to one side (or both), usually leaving a simple repetitive trail.',
+        '**Uneven growth** (orange): anything in between. A nested pattern grows like √t, so doubling the time multiplies the width by about 1.4; random-looking machines also widen in irregular bursts. This is where the interesting machines are, but you still need to look: most of them are nested rather than random.',
+      ] },
+      { widget: () => figureRow(tmFigure(2, 2, 3546, 40, 'stays in a region'), tmFigure(2, 2, 1447, 40, 'moves steadily'), tmFigure(2, 2, 2506, 120, 'uneven growth')) },
+      { h: 'The compressed view' },
+      'A head that sweeps back and forth across a wide region takes many steps per sweep, so the picture of a long run gets very tall. The [[compressed-view]] keeps only the rows where the head reaches a cell it has never visited before. That removes the back-and-forth and shows the structure the head builds, the way A New Kind of Science draws long runs.',
+      { widget: () => figureRow(tmFigure(2, 3, 596440, 400, 'every step'), tmFigure(2, 3, 596440, 4000, 'compressed, 4,000 steps', true)) },
+      { note: 'The guess can be fooled: a machine might wander irregularly for a while and then settle, or look steady for 300 steps and change its mind later. Use it to narrow down a gallery, then check by eye with more steps.' },
+    ],
+  },
+  {
+    id: 'mobile',
+    section: 'Cellular automata',
+    title: 'Mobile automata',
+    summary: 'A cellular automaton where only one cell is active at a time, and the rule says where it goes next.',
+    blocks: [
+      'In a cellular automaton every cell updates at once. A [[mobile-automaton]] keeps the same row of black and white cells but has a single [[active-cell]]. At each step only the active cell is updated: it looks at its [[neighbourhood]] (itself and the cells either side), and the rule says what new colour to give it and whether the active cell then moves one step left or right.',
+      'That makes a mobile automaton a close cousin of a Turing machine. The active cell is like a head with no internal state, but it can see its two neighbours as well as its own cell.',
+      { h: 'Rules and numbers' },
+      'There are 8 neighbourhoods, as for an elementary cellular automaton, and in a simple mobile automaton each one has 4 possible outcomes (2 colours × 2 directions), so there are 4⁸ = **65,536 rules**. The app numbers them by listing the 8 cases from 111 down to 000 and reading each outcome as a digit from 0 to 3: twice the new colour, plus 1 for a move to the right. (A New Kind of Science draws the same rules but does not use this numbering.) Here is rule 1587, with the active cell shown grey; click any outcome in the explorer to change it:',
+      { widget: () => mobileIconDemo('simple', 1587) },
+      'Starting from a row of white cells, most of the 65,536 rules either get stuck in a small repeating loop or run off to one side. About two hundred grow unevenly, and those make [[nested]] patterns. A New Kind of Science reports that no simple mobile automaton of this kind does anything more complicated than that.',
+      { widget: () => figureRow(mobileFigure('simple', 1587, 160, 'nested'), mobileFigure('simple', 4142, 160, 'nested'), mobileFigure('simple', 6174, 160, 'nested')) },
+      { h: 'Letting the active cell rewrite its neighbours' },
+      'In an **extended** mobile automaton the rule gives new colours for all three cells of the neighbourhood, not just the middle one. Each case then has 8 × 2 = 16 outcomes, and there are 16⁸ ≈ 4.3 billion rules. In this bigger space, random-looking behaviour does appear, though it is rare: a search through about 50 million rules, run from a white row, found only a few in a thousand that grow unevenly, and most of those are nested rather than random. Here are three, drawn in the [[compressed-view]]:',
+      { widget: () => figureRow(...EXTENDED_MOBILE_EXAMPLES.slice(0, 3).map((x) => mobileFigure('extended', x.n, x.steps ?? 400, x.note, true))) },
+      'The lesson, which recurs throughout A New Kind of Science, is that there is a threshold: below it everything is simple; once a system is just a little more general, complexity appears, and adding more generality does not make it more complex in any fundamental way.',
+      { tryit: [
+        { label: 'Rule 1587 in the explorer', href: '#/mobile?n=1587&t=400' },
+        { label: 'The 65,536 simple rules, uneven growth only', href: '#/mobile/gallery?kind=simple&filter=growing' },
+        { label: 'Page through extended rules', href: '#/mobile/gallery?kind=extended' },
+      ] },
+    ],
+  },
+  {
+    id: 'tag',
+    section: 'Rewriting systems',
+    title: 'Tag systems',
+    summary: 'Remove from the front, append to the back: a 100-year-old system whose simplest example is still unsolved.',
+    blocks: [
+      'A [[tag-system]] works on a sequence of symbols, here 0s and 1s. At every step it removes a fixed number of elements from the **front** and adds a block of new elements to the **end**. Which block it adds depends on what it removed. Nothing else happens: there is no grid, no neighbourhood, just a queue.',
+      'Emil Post invented them in 1920–21 while looking for the simplest possible rules for manipulating symbols. In his version the block depends only on the **first** of the removed elements. His favourite example removes 3 elements at each step and appends `00` if the first was 0, `1101` if it was 1. Here are its first steps from `100100`; the crossed-out elements are the ones about to be removed:',
+      { widget: () => tagSteps({ kind: 'post', v: 3, blocks: ['00', '1101'] }, '100100', 8) },
+      'The picture in the explorer stacks the sequences, one row per step, so you can see the front being eaten and new blocks arriving. A plot of the **length** shows the essential behaviour: a tag system either runs out of elements (fewer left than it removes, so it stops), falls into a cycle, grows forever, or wanders.',
+      { widget: () => figureRow(tagFigure({ kind: 'post', v: 3, blocks: ['00', '1101'] }, '100'.repeat(8), 250, 'wanders, then cycles'), tagFigure({ kind: 'post', v: 2, blocks: ['01', '011'] }, '10010', 250, 'irregular'), tagFigure({ kind: 'cyclic', v: 1, blocks: ['011', '10', '101'] }, '1', 150, 'cyclic, grows')) },
+      { h: 'An open problem' },
+      'Post could not work out whether his 00 / 1101 system eventually halts or cycles from **every** starting sequence, and a century later nobody else has either. From (100)⁸ it wanders for 853 steps before cycling; from (100)¹⁴ it runs 37,910 steps before dying out. Small changes to the start make huge differences in how long it takes to settle, which is exactly what you would expect from a system capable of complex computation.',
+      { h: 'Variants' },
+      { list: [
+        '**Post tag systems**: remove v elements, block chosen by the first one. With blocks of up to 3 elements there are 15 × 15 = 225 rules for each v, all in the gallery.',
+        '**NKS tag systems**: the block depends on *all* the removed elements, so removing 2 needs 4 blocks (for 00, 01, 10, 11). With blocks of up to 3 elements that is 15⁴ = 50,625 rules.',
+        '[[cyclic-tag|Cyclic tag systems]]: remove one element each step; if it was 1, append the next block from a fixed list, cycling through the list whether or not anything was appended.',
+      ] },
+      { h: 'Why they matter' },
+      'Tag systems can be [[universality|universal]]: Marvin Minsky and John Cocke showed in the 1960s that 2-tag systems can simulate any Turing machine. Cyclic tag systems are even simpler, and Matthew Cook used them as the bridge in his proof that the elementary cellular automaton rule 110 is universal: rule 110’s gliders can be arranged to act out a cyclic tag system, which can act out anything.',
+      { tryit: [
+        { label: 'Post 00 / 1101 from (100)⁸', href: '#/tag?kind=post&v=3&b=00,1101&w=100100100100100100100100&t=1000' },
+        { label: 'Irregular NKS 2-tag systems', href: '#/tag/gallery?kind=nks&v=2&filter=irregular' },
+        { label: 'Cook’s cyclic tag example', href: '#/tag?kind=cyclic&b=011,10,101&w=1&t=500' },
+      ] },
+    ],
+  },
+  {
+    id: 'register',
+    section: 'Machines',
+    title: 'Register machines',
+    summary: 'Two counters and a tiny program: the simplest model of an ordinary computer, and how short programs behave.',
+    blocks: [
+      'A [[register-machine]] is the closest thing in this app to a real computer: a numbered **program** and some [[register|registers]], each holding a whole number. Real processors work the same way, with more registers and more kinds of instruction. Here there are two registers and just two kinds of instruction:',
+      { list: [
+        '`I r` (increment): add 1 to register r, then go on to the next instruction.',
+        '`D r → j` (decrement and jump): if register r is above zero, subtract 1 and jump to instruction j; if it is zero, leave it and go on to the next instruction.',
+      ] },
+      'That is enough to compute anything a computer can: Marvin Minsky proved in 1961 that machines like this, even with only two registers, are [[universality|universal]] (given the right program and a suitable way to encode the input in the registers). In this app the program starts again at the top after its last instruction, so it never stops. Here is a 4-instruction program traced step by step:',
+      { widget: () => registerTrace(decodeProgram(614, 4), 12) },
+      { h: 'Pictures and numbers' },
+      'The explorer draws one row per step: the program on the left with the current instruction in red, then register 1 as a dark bar and register 2 as an orange bar, each as long as its value. Programs of length L are numbered by reading each instruction as a digit with 2 + 2L possible values (I 1, I 2, then D 1 → 1 … D 2 → L), so there are (2 + 2L)^L programs: 10,000 with 4 instructions, 248,832 with 5.',
+      { widget: () => figureRow(registerFigure(decodeProgram(614, 4), 200, 'nested'), registerFigure(decodeProgram(12113, 5), 200, 'nested'), registerFigure([{ op: 'I', r: 1 }, { op: 'I', r: 2 }, { op: 'D', r: 1, j: 1 }], 60, 'grows steadily')) },
+      { h: 'How long until it gets complicated?' },
+      'Most short programs repeat or count up steadily. The galleries for 4 and 5 instructions can be sorted by behaviour, and the ones with uneven growth all turn out to be [[nested]]: the registers rise and fall in a self-similar rhythm. Wolfram searched much further and reports that every program with up to 7 instructions behaves in a repetitive or nested way; the first random-looking register machines need **8 instructions**. Register machines sit at the high end of the threshold for complexity: their instructions look powerful, yet short programs are surprisingly tame.',
+      { tryit: [
+        { label: 'Program 614 in the explorer', href: '#/register?L=4&n=614&t=400' },
+        { label: '5-instruction programs with uneven growth', href: '#/register/gallery?L=5&filter=irregular' },
+        { label: 'Random 8-instruction programs', href: '#/register/gallery?L=8' },
+      ] },
+    ],
+  },
+];

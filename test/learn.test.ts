@@ -42,3 +42,14 @@ describe('edge lab parser', () => {
     expect(() => parseEdgeList('{{1,2}} x')).toThrow();
   });
 });
+
+describe('learn pages', () => {
+  it('every [[term]] in a topic points at an existing term', async () => {
+    const { TOPICS } = await import('../src/learn/topics');
+    const ids = new Set(GLOSSARY.map((g) => g.id));
+    for (const t of TOPICS) {
+      const text = t.blocks.map((b) => (typeof b === 'string' ? b : 'list' in b ? b.list.join(' ') : 'note' in b ? b.note : '')).join(' ');
+      for (const m of text.matchAll(/\[\[([^\]|]+)/g)) expect(ids, `${t.id} → ${m[1]}`).toContain(m[1]);
+    }
+  });
+});
