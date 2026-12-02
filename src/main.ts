@@ -7,6 +7,7 @@ import { currentRoute, href } from './router';
 import { h } from './ui/dom';
 import { mountGpuPage } from './gpu/view';
 import { installExpand } from './ui/expand';
+import { BUILD_VERSION, mountChangelog, showWhatsNewIfUpdated } from './desktop/changelog';
 import { getDevice } from './gpu/device';
 import { appVersion, checkForUpdates, isDesktop } from './desktop/updater';
 
@@ -35,7 +36,8 @@ void getDevice().then((d) => {
 });
 
 let versionLabel = 'Check for updates';
-void appVersion().then((v) => { if (v) { versionLabel = `v${v} · Check for updates`; renderNav(); } });
+let installedVersion = BUILD_VERSION;
+void appVersion().then((v) => { if (v) { installedVersion = v; versionLabel = `v${v} · Check for updates`; renderNav(); } });
 
 function renderNav(): void {
   const route = currentRoute();
@@ -48,6 +50,7 @@ function renderNav(): void {
     ...TREE.flatMap((g) => navGroup(g, 0, link)),
     h('div', { class: 'nav-group' }, 'Library'),
     link('bookmarks', `★ Bookmarks${count ? ` (${count})` : ''}`),
+    link('changelog', `✦ What's new · v${installedVersion}`),
     h('div', { class: 'nav-spacer' }),
     gpuBadge,
     isDesktop() ? h('button', { class: 'btn ghost small', onclick: () => void checkForUpdates(true) }, versionLabel) : '',
@@ -119,6 +122,7 @@ function render(): void {
   const [first] = route.path;
   if (!first) { home(main); return; }
   if (first === 'bookmarks') { cleanup = mountBookmarks(main); return; }
+  if (first === 'changelog') { cleanup = mountChangelog(main); return; }
   if (first === 'gpu') { cleanup = mountGpuPage(main); return; }
   if (first === 'learn') { cleanup = mountLearn(main, route); return; }
   const cat = category(first);
@@ -129,6 +133,7 @@ function render(): void {
 applyTheme();
 installExpand();
 app.append(nav, main);
+showWhatsNewIfUpdated();
 window.addEventListener('hashchange', render);
 onBookmarksChange(renderNav);
 render();

@@ -1,4 +1,5 @@
 import { h, toast } from '../ui/dom';
+import { md } from '../learn/markup';
 
 /**
  * In-app updates for the desktop build. In a browser this module does nothing.
@@ -10,6 +11,12 @@ export function isDesktop(): boolean {
 }
 
 let banner: HTMLElement | null = null;
+
+/** The first few bullet points of a release's notes (from CHANGELOG.md), rendered. */
+function noteLines(notes: string): HTMLElement[] {
+  const bullets = notes.split(/\r?\n/).filter((l) => /^[-*] /.test(l)).slice(0, 4).map((l) => h('div', {}, '• ', ...md(l.slice(2))));
+  return bullets.length ? bullets : [h('div', {}, notes.split('\n')[0])];
+}
 
 export async function appVersion(): Promise<string | null> {
   if (!isDesktop()) return null;
@@ -51,7 +58,7 @@ function showBanner(version: string, notes: string, install: (setStatus: (s: str
   const later = h('button', { class: 'btn', onclick: () => banner?.remove() }, 'Later');
   banner = h('div', { class: 'update-banner' },
     h('strong', {}, `Version ${version} is available.`),
-    notes ? h('span', { class: 'muted notes' }, notes.split('\n')[0]) : '',
+    notes ? h('div', { class: 'muted notes' }, ...noteLines(notes)) : '',
     btn, later, status);
   document.body.append(banner);
 }
