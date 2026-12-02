@@ -11,6 +11,7 @@ import { Camera, GpuGraph } from './gpuGraph';
 import { estimateDimension } from './dimension';
 import { getDevice } from '../../gpu/device';
 import { guideBox } from '../../learn/guide';
+import { attachFocus } from '../../ui/focus';
 import { md, termLink } from '../../learn/markup';
 
 const MAX_EDGES = 6000;
@@ -310,7 +311,9 @@ export function mountHypergraphExplorer(root: HTMLElement, q: URLSearchParams): 
     player.el,
     wrap);
 
-  root.append(h('div', { class: 'explorer' }, panel, stage));
+  const explorer = h('div', { class: 'explorer' }, panel, stage);
+  root.append(explorer);
+  const unfocus = attachFocus(explorer);
 
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input,select,textarea')) return;
@@ -350,6 +353,7 @@ export function mountHypergraphExplorer(root: HTMLElement, q: URLSearchParams): 
   });
 
   return () => {
+    unfocus();
     disposed = true;
     runId++;
     cancelAnimationFrame(raf);

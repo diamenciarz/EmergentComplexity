@@ -42,6 +42,7 @@ Bookmarks are stored in your browser's `localStorage`; use Export to back them u
 
 ### Keyboard
 
+- `F`: focus mode (the simulation fills the window; the controls shrink to a bar at the top and the playback bar at the bottom). In it, `S` opens the settings drawer, `Esc` closes the drawer and then leaves, and **Full screen** takes over the whole screen (the desktop app's window or the browser)
 - `Space`: play / pause
 - `[` and `]`: previous / next rule (cellular automata)
 
