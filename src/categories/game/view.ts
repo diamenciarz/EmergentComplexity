@@ -9,7 +9,7 @@ import { css, DT, initParticles, PALETTE } from '../particles/model';
 import { Counters, GameGpu, GpuBullet, MAX_FLYERS, packExtra, PUSH_SCALE } from './gpu';
 import { feedPlants, makeFlyers, makePlants, Plant, PLANT, pushPlant, relax } from './plants';
 import {
-  AMMO, applyContacts, Bullet, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
+  AMMO, applyContacts, Bullet, ControlMode, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
   seasonName, seedFromQuery, startTick, K_ALL, WOOD, FLYER, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
 } from './world';
 
@@ -19,6 +19,14 @@ const WARMUP = 300;
 const FORECAST_SECONDS = 180;
 
 type Phase = 'loading' | 'ready' | 'playing' | 'paused' | 'over';
+
+const MODE_KEY = 'swarm-pilot.controls';
+function loadMode(): ControlMode {
+  try { return localStorage.getItem(MODE_KEY) === 'swim' ? 'swim' : 'steer'; } catch { return 'steer'; }
+}
+function saveMode(m: ControlMode): void {
+  try { localStorage.setItem(MODE_KEY, m); } catch { /* ignore */ }
+}
 
 const bestKey = (seed: number) => `swarm-pilot.best.${seed}`;
 function loadBest(seed: number): number {
@@ -62,6 +70,12 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   const stage = h('div', { class: 'sp-stage', tabIndex: 0 }, canvas, hud, debugBox, overlay);
   const seedIn = h('input', { type: 'text', class: 'sp-seed', value: String(seed), title: 'Map seed: the same seed always gives the same map and the same seasons', inputMode: 'numeric' });
   seedIn.addEventListener('change', () => { const s = seedFromQuery(new URLSearchParams({ seed: seedIn.value })); if (s !== null) loadMap(s); else seedIn.value = String(seed); });
+  let mode: ControlMode = loadMode();
+  const modeBtn = h('button', { class: 'btn', title: 'Switch controls (M): steer turns and pushes forward; swim moves straight in the direction of the keys' }, '');
+  const showMode = () => { modeBtn.textContent = mode === 'swim' ? '🕹 Controls: swim' : '🕹 Controls: steer'; };
+  const toggleMode = () => { mode = mode === 'swim' ? 'steer' : 'swim'; saveMode(mode); showMode(); if (phase !== 'playing') showOverlay(); };
+  modeBtn.addEventListener('click', () => { toggleMode(); modeBtn.blur(); });
+  showMode();
   const focusBtn = h('button', { class: 'btn', title: 'Fill the screen (F)', onclick: () => toggleFocus() }, '⛶ Focus');
   const bar = h('div', { class: 'sp-bar' },
     h('h2', {}, 'Swarm Pilot'),
@@ -69,6 +83,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     h('button', { class: 'btn', title: 'A new random map (N)', onclick: () => loadMap(randomSeed()) }, '🎲 New map'),
     h('button', { class: 'btn', title: 'Start this map again (R)', onclick: () => loadMap(seed) }, '↺ Restart'),
     h('button', { class: 'btn', title: 'Save this map to Bookmarks', onclick: () => bookmark() }, '★ Bookmark'),
+    modeBtn,
     h('span', { class: 'sp-spacer' }),
     h('a', { class: 'btn ghost', href: '#/learn/swarm-pilot' }, 'How it works'),
     focusBtn);
@@ -77,13 +92,17 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
 
   // ------------------------------------------------------------ overlays
   const legend = () => h('div', { class: 'sp-legend' },
-    h('div', {}, h('i', { style: { background: css(HAZARD) } }), h('b', {}, 'Red'), ' bites. Each touch costs hull.'),
-    h('div', {}, h('i', { style: { background: css(FOOD) } }), h('b', {}, 'Green'), ' is food: score, and it patches the hull.'),
+    h('div', {}, h('i', { style: { background: css(HAZARD) } }), h('b', {}, 'Red'), ' bites. Each touch tears your membrane.'),
+    h('div', {}, h('i', { style: { background: css(FOOD) } }), h('b', {}, 'Green'), ' is food: score, and it heals the membrane. At full health it builds a shield.'),
     h('div', {}, h('i', { style: { background: css(AMMO) } }), h('b', {}, 'Yellow'), ' is ammo. Fire it back out with Space.'),
     h('div', {}, h('i', { style: { background: css(3) } }), h('i', { style: { background: css(4) } }), h('b', {}, 'Blue, purple'), ' are wildlife, harmless.'),
-    h('div', {}, h('i', { style: { background: css(WOOD) } }), h('b', {}, 'Cyan'), ' plants grow where they are fed. Fly through them to free trapped food.'),
+    h('div', {}, h('i', { style: { background: css(WOOD) } }), h('b', {}, 'Cyan'), ' plants grow where they are fed. Swim through them to free trapped food.'),
     h('div', {}, h('i', { style: { background: css(FLYER) } }), h('b', {}, 'Pink'), ' flyers flock and herd the swarms. Harmless.'));
-  const keysHelp = () => h('p', { class: 'sp-keys' }, h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'D'), ' or arrows to fly, ', h('kbd', {}, 'S'), ' to brake, ', h('kbd', {}, 'Space'), ' to shoot, ', h('kbd', {}, 'P'), ' pause, ', h('kbd', {}, 'R'), ' restart, ', h('kbd', {}, 'N'), ' new map, mouse wheel to zoom, ', h('kbd', {}, '`'), ' developer stats.');
+  const keysHelp = () => h('p', { class: 'sp-keys' },
+    ...(mode === 'swim'
+      ? [h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'S'), h('kbd', {}, 'D'), ' or arrows to swim in that direction, ']
+      : [h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'D'), ' or arrows to steer, ', h('kbd', {}, 'S'), ' to back off, ', h('kbd', {}, 'Q'), h('kbd', {}, 'E'), ' to slide sideways, ']),
+    h('kbd', {}, 'M'), ' switch controls, ', h('kbd', {}, 'Space'), ' to shoot, ', h('kbd', {}, 'P'), ' pause, ', h('kbd', {}, 'R'), ' restart, ', h('kbd', {}, 'N'), ' new map, mouse wheel to zoom, ', h('kbd', {}, '`'), ' developer stats.');
 
   const showOverlay = () => {
     overlay.hidden = phase === 'playing';
@@ -94,7 +113,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       overlay.replaceChildren(h('div', { class: 'sp-card' },
         h('h3', {}, `Map ${seed}`),
         h('h1', {}, 'Swarm Pilot'),
-        h('p', {}, 'Every creature here is a swarm of Particle Life dots. Nothing is scripted: the hunting, fleeing and clumping all come from one attraction matrix, and the weather slowly changes it. Collect green, dodge red, and wait out the storms.'),
+        h('p', {}, 'Every creature here is a swarm of Particle Life dots. Nothing is scripted: the hunting, fleeing and clumping all come from one attraction matrix, and the weather slowly changes it. You are a small cell. Eat green, dodge red, and wait out the storms.'),
         legend(),
         h('p', {}, `Season at launch: ${seasonName(d)}.`),
         keysHelp(),
@@ -107,7 +126,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     }
     const best = loadBest(seed);
     overlay.replaceChildren(h('div', { class: 'sp-card' },
-      h('h1', {}, 'Hull breached'),
+      h('h1', {}, 'Your cell burst'),
       h('p', {}, `You collected ${ship.food} food, shot ${ship.kills} hazards and lasted ${mmss(playTicks / TICKS_PER_SECOND)}.`),
       h('p', {}, ship.food >= best && ship.food > 0 ? `New best for map ${seed}!` : `Best on map ${seed}: ${best} food.`),
       h('div', { class: 'row' },
@@ -224,18 +243,22 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     left: keys.has('a') || keys.has('arrowleft'),
     right: keys.has('d') || keys.has('arrowright'),
     fire: keys.has(' '),
+    strafeLeft: keys.has('q'),
+    strafeRight: keys.has('e'),
+    mode,
   });
   const typing = (e: KeyboardEvent) => !!(e.target as HTMLElement).closest?.('input,select,textarea,[contenteditable]');
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
     const k = e.key.toLowerCase();
-    if (['w', 'a', 's', 'd', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); }
+    if (['w', 'a', 's', 'd', 'q', 'e', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); }
     if (e.repeat) return;
     if (k === 'enter') { if (phase === 'ready') launch(); else if (phase === 'over') void loadMap(seed); }
     else if (k === 'p') { if (phase === 'playing') setPhase('paused'); else if (phase === 'paused') setPhase('playing'); }
     else if (k === 'r') void loadMap(seed);
     else if (k === 'n') void loadMap(randomSeed());
     else if (k === 'f') toggleFocus();
+    else if (k === 'm') toggleMode();
     else if (k === '`' || e.key === 'F3') { e.preventDefault(); toggleDebug(); }
     else if (k === 'escape' && focused) toggleFocus();
   };
@@ -324,9 +347,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     tendPlants(c.touch, c.push, last.push);
     const d = { bites: c.bites - last.bites, food: c.food - last.food, ammo: c.ammo - last.ammo, kills: c.kills - last.kills };
     if (phase === 'playing') {
-      const before = ship.hull;
+      const before = ship.hull + ship.armour;
       applyContacts(ship, d);
-      if (ship.hull < before) flash = 1;
+      if (ship.hull + ship.armour < before) flash = ship.hull < before - ship.armour ? 1 : 0.4;
       if (ship.hull <= 0) {
         if (ship.food > loadBest(seed)) saveBest(seed, ship.food);
         setPhase('over');
@@ -448,29 +471,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
 
-    // The ship.
-    if (phase !== 'over') {
-      const s = Math.max(9, SHIP.radius * base * 1.25);
-      g.save();
-      g.translate(cx, cy);
-      if (phase === 'playing' && ship.shield > 0) {
-        g.strokeStyle = `rgba(140,200,255,${0.35 + 0.3 * Math.sin(performance.now() / 90)})`;
-        g.lineWidth = 2;
-        g.beginPath(); g.arc(0, 0, s * 1.7, 0, Math.PI * 2); g.stroke();
-      }
-      g.rotate(ship.angle);
-      const c = controls();
-      if (phase === 'playing' && c.thrust) {
-        g.fillStyle = `rgba(255,170,60,${0.6 + 0.4 * Math.random()})`;
-        g.beginPath(); g.moveTo(-s * 0.7, -s * 0.35); g.lineTo(-s * (1.3 + 0.5 * Math.random()), 0); g.lineTo(-s * 0.7, s * 0.35); g.closePath(); g.fill();
-      }
-      g.fillStyle = '#e8ecf4';
-      g.strokeStyle = '#7dd3fc';
-      g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(s, 0); g.lineTo(-s * 0.75, -s * 0.65); g.lineTo(-s * 0.45, 0); g.lineTo(-s * 0.75, s * 0.65); g.closePath();
-      g.fill(); g.stroke();
-      g.restore();
-    }
+    // The player: a small cell with a wobbling membrane, a nucleus and a flagellum that beats when it moves.
+    if (phase !== 'over') drawCell(g, cx, cy, Math.max(9, SHIP.radius * base * 1.15));
 
     // Status: hull, ammo, food, kills, time.
     const pad = 14;
@@ -480,14 +482,20 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     g.fillStyle = 'rgba(10,13,20,0.6)';
     roundRect(g, pad - 8, pad - 8, hullW + 150, 78, 8); g.fill();
     g.fillStyle = '#cfd6e4';
-    g.fillText('Hull', pad, pad + 6);
+    g.fillText('Cell', pad, pad + 6);
     g.fillStyle = 'rgba(255,255,255,0.12)';
     g.fillRect(pad + 40, pad, hullW, 12);
     const hp = Math.max(0, ship.hull) / SHIP.maxHull;
     g.fillStyle = hp > 0.5 ? '#4ade80' : hp > 0.25 ? '#facc15' : '#f87171';
     g.fillRect(pad + 40, pad, hullW * hp, 12);
     g.fillStyle = '#cfd6e4';
-    g.fillText(`${Math.ceil(Math.max(0, ship.hull))}`, pad + 48 + hullW, pad + 6);
+    if (ship.armour > 0) {
+      // The shield as a blue band over the health bar.
+      g.fillStyle = 'rgba(96,165,250,0.95)';
+      g.fillRect(pad + 40, pad - 3, hullW * (ship.armour / SHIP.maxArmour), 4);
+    }
+    g.fillStyle = '#cfd6e4';
+    g.fillText(`${Math.ceil(Math.max(0, ship.hull))}${ship.armour >= 1 ? ` +${Math.floor(ship.armour)}` : ''}`, pad + 48 + hullW, pad + 6);
     const stat = (x: number, y: number, colour: number, label: string) => {
       g.fillStyle = css(colour);
       g.beginPath(); g.arc(x + 5, y, 5, 0, Math.PI * 2); g.fill();
@@ -501,6 +509,69 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     g.fillText(`${mmss(playTicks / TICKS_PER_SECOND)} · best ${loadBestCached()}`, pad, pad + 56);
 
     drawSeason(g, W, pad);
+  };
+
+  const drawCell = (g: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
+    const now = performance.now() / 1000;
+    const speed = Math.hypot(ship.vx, ship.vy);
+    const hp = Math.max(0, ship.hull) / SHIP.maxHull;
+    g.save();
+    g.translate(cx, cy);
+    if (phase === 'playing' && ship.shield > 0) {
+      g.strokeStyle = `rgba(140,200,255,${0.3 + 0.25 * Math.sin(now * 11)})`;
+      g.lineWidth = 2;
+      g.beginPath(); g.arc(0, 0, s * 1.8, 0, Math.PI * 2); g.stroke();
+    }
+    if (ship.armour > 0) {
+      // Shield: a soft blue halo whose strength follows the shield points.
+      const a = ship.armour / SHIP.maxArmour;
+      g.strokeStyle = `rgba(96,165,250,${0.25 + 0.5 * a})`;
+      g.lineWidth = Math.max(1.5, s * (0.08 + 0.12 * a));
+      g.beginPath(); g.arc(0, 0, s * 1.45, 0, Math.PI * 2); g.stroke();
+    }
+    g.rotate(ship.angle);
+    // Flagellum: a travelling wave behind the cell, faster and longer when swimming fast.
+    const beat = Math.min(1, speed / 0.1);
+    g.strokeStyle = 'rgba(190,230,255,0.75)';
+    g.lineWidth = Math.max(1.2, s * 0.12);
+    g.lineCap = 'round';
+    g.beginPath();
+    const tail = s * (1.6 + 1.2 * beat);
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24;
+      const x = -s * 0.9 - u * tail;
+      const y = Math.sin(u * 7 - now * (6 + 18 * beat)) * s * 0.35 * u;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke();
+    // Membrane: a circle stretched along the heading, with a slow wobble. It reddens as health drops.
+    const pts = 40;
+    g.beginPath();
+    for (let i = 0; i <= pts; i++) {
+      const a = (i / pts) * Math.PI * 2;
+      const wob = 1 + 0.06 * Math.sin(a * 3 + now * 2.3) + 0.04 * Math.sin(a * 5 - now * 3.1);
+      const rx = s * (1.12 + 0.15 * beat) * wob, ry = s * (0.92 - 0.08 * beat) * wob;
+      const x = Math.cos(a) * rx, y = Math.sin(a) * ry;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    const grad = g.createRadialGradient(s * 0.2, 0, s * 0.1, 0, 0, s * 1.2);
+    const r = Math.round(120 + 135 * (1 - hp)), gg = Math.round(200 * hp + 80 * (1 - hp)), b = Math.round(255 * hp + 120 * (1 - hp));
+    grad.addColorStop(0, `rgba(${r},${gg},${b},0.30)`);
+    grad.addColorStop(1, `rgba(${r},${gg},${b},0.12)`);
+    g.fillStyle = grad;
+    g.fill();
+    g.strokeStyle = `rgba(${r},${gg},${b},0.95)`;
+    g.lineWidth = Math.max(1.5, s * 0.14);
+    g.stroke();
+    // Nucleus, leaning towards the front, and a few organelles.
+    g.fillStyle = 'rgba(200,170,255,0.85)';
+    g.beginPath(); g.ellipse(s * 0.25, 0, s * 0.32, s * 0.27, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(230,240,255,0.5)';
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2.1 + now * 0.4;
+      g.beginPath(); g.arc(-s * 0.3 + Math.cos(a) * s * 0.25, Math.sin(a) * s * 0.4, s * 0.08, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
   };
 
   let bestCache = { seed: -1, v: 0, at: 0 };

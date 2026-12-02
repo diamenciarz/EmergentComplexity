@@ -66,6 +66,30 @@ describe('the ship', () => {
     expect(s.vx).toBeLessThan(v * 0.5);
   });
 
+  it('has traction when steering: turning changes direction instead of sliding', () => {
+    const s = newShip(makeWorld(3));
+    s.angle = 0; s.vx = 0.1; s.vy = 0;
+    s.angle = Math.PI / 2; // turned a quarter
+    for (let i = 0; i < TICKS_PER_SECOND / 2; i++) stepShip(s, idle, [], 0);
+    expect(Math.abs(s.vx)).toBeLessThan(0.01); // the old sideways motion is gone
+  });
+
+  it('swims in the direction of the keys and turns to face it', () => {
+    const s = newShip(makeWorld(3));
+    s.angle = 0;
+    for (let i = 0; i < TICKS_PER_SECOND; i++) stepShip(s, { ...idle, reverse: true, mode: 'swim' }, [], 0);
+    expect(s.vy).toBeGreaterThan(0.05);
+    expect(Math.abs(s.vx)).toBeLessThan(1e-9);
+    expect(s.angle).toBeCloseTo(Math.PI / 2, 2);
+  });
+
+  it('slides sideways with strafe keys', () => {
+    const s = newShip(makeWorld(3));
+    s.angle = 0;
+    for (let i = 0; i < TICKS_PER_SECOND / 2; i++) stepShip(s, { ...idle, strafeRight: true }, [], 0);
+    expect(s.vy).toBeGreaterThan(0.01);
+  });
+
   it('fires bullets that spend ammo, respect the cooldown and expire', () => {
     const s = newShip(makeWorld(3));
     const bullets: Bullet[] = [];
@@ -76,6 +100,19 @@ describe('the ship', () => {
     expect(s.ammo).toBe(SHIP.startAmmo - fired);
     for (let i = 0; i < 3 * TICKS_PER_SECOND; i++) stepShip(s, idle, bullets, 0);
     expect(bullets).toHaveLength(0);
+  });
+
+  it('turns food eaten at full health into a shield that takes bites first', () => {
+    const s = newShip(makeWorld(3));
+    s.shield = 0;
+    applyContacts(s, { bites: 0, food: 10, ammo: 0, kills: 0 });
+    expect(s.hull).toBe(SHIP.maxHull);
+    expect(s.armour).toBeCloseTo(10 * SHIP.armourPerFood);
+    applyContacts(s, { bites: 1, food: 0, ammo: 0, kills: 0 });
+    expect(s.hull).toBe(SHIP.maxHull);
+    expect(s.armour).toBeCloseTo(10 * SHIP.armourPerFood - SHIP.bite);
+    applyContacts(s, { bites: 0, food: 1000, ammo: 0, kills: 0 });
+    expect(s.armour).toBe(SHIP.maxArmour);
   });
 
   it('takes bites only after the launch shield is gone, and eats', () => {
