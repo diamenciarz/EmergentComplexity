@@ -219,6 +219,7 @@ export function mountTagGallery(root: HTMLElement, q: URLSearchParams): () => vo
     label: (n) => spec(n).blocks.map((b) => b || '·').join(' '),
     aspect: 1,
     classes: CLASSES,
+    boring: ['halts', 'repeats', 'grows'],
     classify: (n) => classifyTag(runTag(spec(n), init, SCAN_STEPS, 20000, true)),
     scan: async (out, progress, cancelled) => {
       await chunked(total, (n) => { out[n] = CLASSES.findIndex((c) => c.key === classifyTag(runTag(spec(n), init, SCAN_STEPS, 20000, true))); }, progress, cancelled);

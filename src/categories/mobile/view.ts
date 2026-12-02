@@ -4,6 +4,8 @@ import { href, replaceQuery } from '../../router';
 import { randomSeed } from '../../lib/rng';
 import { termLink } from '../../learn/markup';
 import { Guide } from '../../learn/guide';
+import { reroll } from '../../lib/interesting';
+import { rerollToast } from '../../ui/interesting';
 import { classifyHistory, classifyWidths, MOTION_LABEL, Motion, newExtremes, paintHistory, rgb, tapePalette, TapeHistory } from '../machines/history';
 import { bigNumberInput, machineFrame } from '../machines/frame';
 import { chunked, mountSpaceGallery } from '../machines/gallery';
@@ -158,7 +160,12 @@ export function mountMobileExplorer(root: HTMLElement, q: URLSearchParams): () =
         h('button', { class: 'btn icon', title: 'Previous rule ([)', onclick: () => go(-1) }, '◀'),
         codeInput,
         h('button', { class: 'btn icon', title: 'Next rule (])', onclick: () => go(1) }, '▶'),
-        h('button', { class: 'btn', title: 'Random rule', onclick: () => { p.n = Math.floor(Math.random() * (max() + 1)); run(); } }, '🎲')),
+        h('button', { class: 'btn', title: 'Random rule', onclick: () => {
+          const scratch = new Uint8Array(2 * SCAN_STEPS + 5);
+          const r = reroll(() => Math.floor(Math.random() * (max() + 1)), (n) => { const [a, b] = mobileWidths({ kind: p.kind, n }, SCAN_STEPS, scratch); return classifyWidths(a, b) === 'growing'; });
+          rerollToast(r);
+          p.n = r.value; run();
+        } }, '🎲')),
       spaceNote, h('small', { class: 'hint' }, 'Notable:'), chips),
     h('section', {},
       h('h3', {}, termLink('initial-condition', 'Initial condition')),
@@ -202,6 +209,7 @@ export function mountMobileGallery(root: HTMLElement, q: URLSearchParams): () =>
     paint: (c, n) => paintHistory(c, runMobile({ kind, n }, steps), { palette: tapePalette(2), maxScale: 1 }),
     aspect: 1,
     classes: CLASSES,
+    boring: ['confined', 'steady'],
     classify: (n) => { const [a, b] = mobileWidths({ kind, n }, SCAN_STEPS, scratch); return classifyWidths(a, b); },
     scan: kind === 'simple' ? async (out, progress, cancelled) => {
       await chunked(total, (n) => {

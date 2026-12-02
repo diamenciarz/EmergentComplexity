@@ -4,6 +4,8 @@ import { href, replaceQuery } from '../../router';
 import { randomSeed, rng } from '../../lib/rng';
 import { termLink } from '../../learn/markup';
 import { Guide } from '../../learn/guide';
+import { reroll } from '../../lib/interesting';
+import { rerollToast } from '../../ui/interesting';
 import { paintRows, rgb, RGB, tapePalette } from '../machines/history';
 import { machineFrame } from '../machines/frame';
 import { chunked, mountSpaceGallery } from '../machines/gallery';
@@ -232,7 +234,15 @@ export function mountSubstitutionExplorer(root: HTMLElement, q: URLSearchParams)
   const randomRule = () => {
     const r = rng(randomSeed());
     const id = p.kind === 'neighbour' ? 'neighbour' : p.kind === '2d' ? '2d' : p.k === 3 ? 'block3' : 'block2';
-    p.rule = ruleFromNumber(Math.floor(r() * spaceSize(id)), SPACES[id].cases, SPACES[id].options);
+    const sp = SPACES[id];
+    const pick = reroll(() => ruleFromNumber(Math.floor(r() * spaceSize(id)), sp.cases, sp.options), (rule) => {
+      if (sp.kind === '2d') return true; // no behaviour test for 2D rules
+      const rows = sp.kind === 'neighbour' ? runNeighbour(rule, sp.init, 40, 8000) : runBlock(rule, sp.init, 40, sp.k, 8000);
+      const b = classifySequence(rows[rows.length - 1]);
+      return b !== 'short' && b !== 'uniform';
+    });
+    rerollToast(pick);
+    p.rule = pick.value;
     go();
   };
 
@@ -299,6 +309,7 @@ export function mountSubstitutionGallery(root: HTMLElement, q: URLSearchParams):
     label: (n) => rule(n).join(' '),
     aspect: sp.kind === '2d' ? 1 : 4 / 3,
     classes: sp.kind === '2d' ? undefined : CLASSES,
+    boring: ['short', 'uniform'],
     classify: sp.kind === '2d' ? undefined : (n) => classifySequence(lastRow(n)),
     scan: sp.kind === '2d' ? undefined : async (out, progress, cancelled) => {
       await chunked(total, (n) => { out[n] = CLASSES.findIndex((c) => c.key === classifySequence(lastRow(n))); }, progress, cancelled);

@@ -533,6 +533,36 @@ export const TOPICS: Topic[] = [
       ] },
     ],
   },
+  {
+    id: 'interesting',
+    section: 'Foundations',
+    title: 'Hiding boring rules',
+    summary: 'How the “Interesting only” filter decides that a rule, seed or kernel is boring, family by family.',
+    blocks: [
+      'In almost every [[rule-space]] in this app most rules do something dull: they die out, turn one colour, freeze, fall into a short loop or stop growing after a few steps. The **Interesting only** checkbox, on by default in every gallery, hides those, and the 🎲 random buttons keep drawing until they find one that passes (they give up after a fraction of a second and tell you so). Untick it anywhere to see everything; the choice is remembered across the app.',
+      'Each test is deliberately cheap: a short run, often on a small grid, followed by one simple measurement. That makes it fast enough to check thousands of rules while a page loads, but it is a guess, not a proof. A rule with a very long transient (like code 1599, which looks random for thousands of steps) can fool it either way. The number of hidden items is shown next to the checkbox.',
+      { h: 'Cellular automata' },
+      'Each rule runs for 300 steps from a random ring of 151 cells, the same run behind the coloured dots in the galleries. If the last two rows are a single colour the rule is **uniform** ([[class]] 1). If the last rows repeat after at most 24 steps, allowing a shift sideways, it is **repetitive** (class 2): stripes, fixed blocks, or patterns that just slide. Both are hidden. What is left is classes 3 and 4, irregular and complex. Choose a boring behaviour in the *Show* menu to see those again.',
+      { h: 'Turing machines and mobile automata' },
+      'A head that changes one cell per step is judged by how fast the region it has visited widens (see [Head motion and behaviour](#/learn/machine-behaviour)). If the width stopped growing between the middle and the end of the run, the head is trapped in a loop: hidden. If it doubled when time doubled, the head is marching steadily to one side, leaving a repetitive trail: hidden. Only **uneven growth**, the nested and random-looking machines, stays.',
+      { h: 'Tag systems and register machines' },
+      'A tag system is boring if its sequence **dies out** (becomes too short to continue), comes back to a state it has been in before (**repeats**) or grows at a perfectly steady rate. A register machine is boring if its registers **repeat** or **grow steadily**. Only irregular growth is kept.',
+      { h: 'Substitution and multiway systems' },
+      'A substitution rule is hidden if its sequence **stays short** or ends up **one colour**; nested and random-looking rules are kept, because nesting is one of the interesting kinds of regularity. A multiway system is hidden if it only ever reaches **finitely many states**: its graph stops growing.',
+      { h: 'Hypergraph rules' },
+      'Each random rule runs for 10 generations from its [[minimal-init|minimal initial state]] (at most 400 edges). It is hidden if it **stops**: no part of the hypergraph matches the left side any more, a fixed point. It is hidden if it grows by only a fixed **one or two edges per generation**, which draws a plain chain or fan. It is also hidden if it **falls apart**, when the biggest connected piece holds fewer than half of the edges or there are many small pieces (the rule just makes disjoint copies of a small motif), or if one **hub** vertex touches more than half of the edges, or two touch more than two thirds (everything piles onto one or two stars). Rules that keep growing as one connected, spread-out structure stay.',
+      { h: 'Convolution automata' },
+      'Each random [[kernel]] runs with the chosen [[activation-function]] on a 48 × 48 grid from noise for 120 steps (about 15 ms). It is hidden if it **dies out** (no cell brighter than 0.05), **fills up** (mean brightness above 0.985) or **freezes**: the grid barely changes between two readings two steps apart, which also catches patterns that just blink back and forth. The quick run agrees with the gallery’s full 96 × 96 run about 97% of the time. Some activations, like Game of Life, almost never survive random noise, so the gallery may come up empty. Lenia creatures are hand-picked and never hidden.',
+      { h: 'Particle Life' },
+      'Two tests. First, the [[attraction-matrix]] itself: if colour i feels colour j about as strongly as j feels i, the forces have an energy that friction can only lower, so the world always settles into still or jiggling clumps. The filter measures how [[non-reciprocal]] the matrix is, from 0 (symmetric) to 1, and hides anything below 0.25. Second, a quick run (250 particles, 300 steps, about 60 ms) is hidden if the particles end up frozen still. Ticking *Symmetric only* in the gallery skips the first test, so you can still look for the rare symmetric matrices that keep jiggling.',
+      { note: 'The tests are on the cautious side: they would rather show you a dull rule now and then than hide an interesting one. When in doubt, untick the box and look for yourself.' },
+      { tryit: [
+        { label: 'Elementary rules, boring ones hidden', href: '#/eca/gallery?init=random&t=60' },
+        { label: 'Random hypergraph rules that keep growing', href: '#/hypergraph/gallery' },
+        { label: 'Particle Life matrices that keep moving', href: '#/particle-life/gallery' },
+      ] },
+    ],
+  },
 ];
 
 export function topic(id: string): Topic | undefined {

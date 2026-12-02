@@ -1,5 +1,7 @@
 import { h, whenVisible } from '../../ui/dom';
 import { replaceQuery } from '../../router';
+import { interestingOnly } from '../../lib/interesting';
+import { interestingToggle } from '../../ui/interesting';
 
 /**
  * A gallery for a numbered rule space of any size: one page of thumbnails at a
@@ -31,6 +33,8 @@ export interface SpaceGallery {
   scanKey?: string;
   open: (code: number) => string;
   label?: (code: number) => string;
+  /** Class keys hidden by the "Interesting only" filter (needs `classify`). */
+  boring?: string[];
   /** Thumbnail aspect (width / height). */
   aspect?: number;
 }
@@ -47,6 +51,9 @@ export function mountSpaceGallery(root: HTMLElement, g: SpaceGallery, q: URLSear
   let cleanups: (() => void)[] = [];
   let alive = true;
   let list: { count: number; at: (i: number) => number } = { count: g.total, at: (i) => i };
+  /** Boring rules left out of `list` by a whole-space scan (−1 when hiding happens page by page instead). */
+  let hiddenTotal = 0;
+  const hiding = () => !!(g.boring?.length && g.classify && interestingOnly() && !g.boring.includes(filter));
 
   const syncUrl = () => {
     const qs = new URLSearchParams(g.base);
@@ -62,17 +69,36 @@ export function mountSpaceGallery(root: HTMLElement, g: SpaceGallery, q: URLSear
     page = Math.min(page, pages - 1);
     syncUrl();
     const first = page * pageSize;
-    const codes = Array.from({ length: Math.max(0, Math.min(pageSize, list.count - first)) }, (_, i) => list.at(first + i));
+    let codes = Array.from({ length: Math.max(0, Math.min(pageSize, list.count - first)) }, (_, i) => list.at(first + i));
+    let hiddenHere = 0;
+    let nextPage = page + 1;
+    if (hiding() && hiddenTotal < 0) {
+      // No whole-space scan: starting at this page, classify rules one by one and
+      // keep the interesting ones until the page is full (or 50 pages' worth were checked).
+      const kept: number[] = [];
+      let c = first;
+      const limit = Math.min(list.count, first + 50 * pageSize);
+      for (; c < limit && kept.length < pageSize; c++) {
+        const code = list.at(c);
+        if (g.boring!.includes(g.classify!(code))) hiddenHere++; else kept.push(code);
+      }
+      codes = kept;
+      nextPage = Math.max(page + 1, Math.ceil(c / pageSize));
+    }
     const pageInput = h('input', { type: 'number', min: '1', max: String(pages), value: String(page + 1), class: 'num-narrow' });
     pageInput.addEventListener('change', () => { page = Math.max(0, Math.min(pages - 1, Number(pageInput.value) - 1 || 0)); renderPage(); });
     const go = (p: number) => () => { page = (p + pages) % pages; renderPage(); window.scrollTo(0, 0); };
     pager.replaceChildren(
       h('button', { class: 'btn icon', title: 'Previous page', onclick: go(page - 1) }, '◀'),
       h('span', { class: 'muted' }, 'Page '), pageInput, h('span', { class: 'muted' }, ` of ${pages.toLocaleString()}`),
-      h('button', { class: 'btn icon', title: 'Next page', onclick: go(page + 1) }, '▶'),
+      h('button', { class: 'btn icon', title: 'Next page', onclick: go(nextPage) }, '▶'),
       h('button', { class: 'btn', title: 'Jump to a random page', onclick: () => go(Math.floor(Math.random() * pages))() }, '🎲 Random page'));
-    status.textContent = `${list.count.toLocaleString()} ${filter === 'all' ? 'rules' : 'matching rules'}${filter === 'all' ? '' : ` of ${g.total.toLocaleString()}`}`;
-    grid.replaceChildren(...codes.map((code) => {
+    const narrowed = filter !== 'all' || hiddenTotal > 0;
+    status.textContent = `${list.count.toLocaleString()} ${narrowed ? 'matching rules' : 'rules'}${narrowed ? ` of ${g.total.toLocaleString()}` : ''}`
+      + (hiddenTotal > 0 ? ` · ${hiddenTotal.toLocaleString()} boring hidden` : '')
+      + (hiddenTotal < 0 ? ` · skipped ${hiddenHere.toLocaleString()} boring from here` : '');
+    if (!codes.length && hiddenTotal < 0) grid.replaceChildren(h('p', { class: 'muted' }, `The next ${hiddenHere.toLocaleString()} rules are all boring. Try ▶ or a random page, or untick “Interesting only”.`));
+    if (codes.length || hiddenTotal >= 0) grid.replaceChildren(...codes.map((code) => {
       const c = h('canvas', { class: 'thumb mc-thumb', style: g.aspect ? { aspectRatio: String(g.aspect) } : {} });
       const label = h('span', { class: 'tile-label' }, g.label ? g.label(code) : String(code));
       const card = h('a', { class: 'tile', href: g.open(code), title: `Open ${code}` }, c, label);
@@ -89,8 +115,11 @@ export function mountSpaceGallery(root: HTMLElement, g: SpaceGallery, q: URLSear
   };
 
   const applyFilter = async () => {
-    if (filter === 'all' || !g.scan || !g.classes) { list = { count: g.total, at: (i) => i }; renderPage(); return; }
+    const hide = hiding();
+    hiddenTotal = hide && !g.scan ? -1 : 0;
+    if ((filter === 'all' && !hide) || !g.scan || !g.classes) { list = { count: g.total, at: (i) => i }; renderPage(); return; }
     const idx = g.classes.findIndex((c) => c.key === filter);
+    const boringIdx = new Set((hide ? g.boring! : []).map((k) => g.classes!.findIndex((c) => c.key === k)));
     const key = g.scanKey ?? g.path + JSON.stringify(g.base);
     let res = scans.get(key);
     if (!res) {
@@ -104,7 +133,13 @@ export function mountSpaceGallery(root: HTMLElement, g: SpaceGallery, q: URLSear
       console.info(`Scanned ${g.total} rules in ${(performance.now() - t0).toFixed(0)} ms`);
     }
     const hits: number[] = [];
-    for (let i = 0; i < res.length; i++) if (res[i] === idx) hits.push(i);
+    let hidden = 0;
+    for (let i = 0; i < res.length; i++) {
+      if (filter !== 'all' && res[i] !== idx) continue;
+      if (boringIdx.has(res[i])) { hidden++; continue; }
+      hits.push(i);
+    }
+    hiddenTotal = hidden;
     list = { count: hits.length, at: (i) => hits[i] };
     renderPage();
   };
@@ -126,6 +161,7 @@ export function mountSpaceGallery(root: HTMLElement, g: SpaceGallery, q: URLSear
       h('h2', {}, g.title),
       ...(g.toolbar ?? []),
       filterSel,
+      g.boring?.length && g.classify ? interestingToggle(() => { page = 0; void applyFilter(); }) : null,
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Open'), jump),
       status),
     g.intro ?? null,
