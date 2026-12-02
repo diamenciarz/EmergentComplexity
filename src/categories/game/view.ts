@@ -171,8 +171,14 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       await gpu.readCounters();
       if (disposed || gen !== generation) return;
     }
-    last = await gpu.readCounters();
-    if (disposed || gen !== generation) return;
+    // The baseline must be a read of this world; retry while an older read is still in flight.
+    last = null;
+    while (!last || last.epoch !== gpu.counterEpoch) {
+      last = await gpu.readCounters();
+      if (disposed || gen !== generation) return;
+    }
+    ship = newShip(world);
+    bullets = [];
     setPhase('ready');
   }
 
@@ -388,9 +394,12 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   };
 
   const absorb = (c: Counters | null) => {
-    if (!c || !last) { if (c) last = c; return; }
+    // Ignore reads from before the last map load: their totals belong to the old world.
+    if (!c || !gpu || c.epoch !== gpu.counterEpoch) return;
+    if (!last || last.epoch !== c.epoch) { last = c; return; }
     tendPlants(c.touch, c.push, last.push, c.wear, last.wear);
-    const d = { bites: c.bites - last.bites, food: c.food - last.food, ammo: c.ammo - last.ammo, kills: c.kills - last.kills };
+    const diff = (a: number, b: number) => Math.max(0, a - b);
+    const d = { bites: diff(c.bites, last.bites), food: diff(c.food, last.food), ammo: diff(c.ammo, last.ammo), kills: diff(c.kills, last.kills) };
     if (phase === 'playing') {
       const before = ship.hull + ship.armour;
       applyContacts(ship, d);

@@ -128,3 +128,13 @@ describe('the ship', () => {
     expect(AMMO).not.toBe(FOOD);
   });
 });
+
+describe('counter resets', () => {
+  it('never lets food, ammo or kills go negative', () => {
+    const s = newShip(makeWorld(7));
+    applyContacts(s, { bites: 0, food: -50, ammo: -50, kills: -5 });
+    expect(s.food).toBe(0);
+    expect(s.ammo).toBeGreaterThanOrEqual(0);
+    expect(s.kills).toBe(0);
+  });
+});

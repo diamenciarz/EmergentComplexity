@@ -451,7 +451,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
-export interface Counters { bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array }
+/** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -495,6 +496,7 @@ export class GameGpu {
   private format: GPUTextureFormat;
   private cells = 1;
   private reading = false;
+  private epoch = 0;
   private staging: GPUBuffer;
 
   constructor(private device: GPUDevice, private canvas: HTMLCanvasElement) {
@@ -545,6 +547,7 @@ export class GameGpu {
 
   /** Uploads a new world: its starting particles and its fixed parameters. Resets the event counters and clears the extras. */
   load(p: Particles, w: WorldSpec): void {
+    this.epoch++;
     const n = p.x.length;
     const d = this.device;
     const total = n + MAX_EXTRA;
@@ -677,10 +680,14 @@ export class GameGpu {
 
   get gridCells(): number { return this.cells; }
 
+  /** Increases with every `load`; counter reads carry the epoch they were taken in. */
+  get counterEpoch(): number { return this.epoch; }
+
   /** The running totals of game events, or null while the previous read is still in flight. */
   async readCounters(): Promise<Counters | null> {
     if (this.reading) return null;
     this.reading = true;
+    const epoch = this.epoch;
     try {
       const enc = this.device.createCommandEncoder();
       enc.copyBufferToBuffer(this.counters, 0, this.staging, 0, COUNTERS * 4);
@@ -688,7 +695,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES) };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES) };
     } catch {
       return null;
     } finally {
