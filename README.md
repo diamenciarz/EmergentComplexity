@@ -77,7 +77,8 @@ The app is wrapped with [Tauri 2](https://tauri.app/), which uses the system Web
 - **Download:** the latest installer is on the [Releases page](https://github.com/diamenciarz/EmergentComplexity/releases/latest). Run the `.exe` (or the `.msi`).
 - **Updates:** the app checks the latest release on start-up (and from *Check for updates* in the sidebar), verifies the update's signature, installs it and restarts.
 - **Shipping an update:** bump `"version"` in `package.json` and merge to `main`. The *Desktop app* workflow notices that version has no release yet and publishes one with signed installers and `latest.json`. It needs the `TAURI_SIGNING_PRIVATE_KEY` repository secret; the matching public key is in `src-tauri/tauri.conf.json`.
-- Pull requests that touch the desktop code build installers as a workflow artifact without publishing.
+- Pull requests that touch `src-tauri/` build installers as a workflow artifact without publishing. Other pull requests only run the cheap Linux *CI* check (tests + web build), so merge once *CI* is green.
+- Windows minutes are the costly part of Actions, so installers are built only when a new version needs releasing. To batch several merges into one release, bump the version only in the last of them; the *Desktop app* workflow can also be started by hand from the Actions tab.
 - **Build locally:** install [Rust](https://rustup.rs/) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/), then:
 
 ```bash
