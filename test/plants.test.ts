@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { feedPlants, grow, makeFlyers, makePlants, PLANT, pushPlant } from '../src/categories/game/plants';
-import { forcesAt, K_ALL, makeWorld, TICKS_PER_SECOND } from '../src/categories/game/world';
+import { closeBlooms, feedPlants, grow, hitEdge, makeFlyers, makePlants, PLANT, pollinate, pushPlant, releaseOrphans } from '../src/categories/game/plants';
+import { forcesAt, K_ALL, makeWorld, TICKS_PER_SECOND, WOOD } from '../src/categories/game/world';
 
 const r = 0.0234;
 
@@ -69,5 +69,67 @@ describe('flyers and extra colours', () => {
     expect(f.matrix.slice(5, 7).some((v) => v !== 0)).toBe(true);
     expect(f.matrix.slice(5 * K_ALL, 5 * K_ALL + 5).some((v) => v !== 0)).toBe(true); // flyers' own row
     expect(f.matrix.slice(6 * K_ALL).every((v) => v === 0)).toBe(true); // wood feels nothing
+  });
+});
+
+describe('freed vertices', () => {
+  it('leave the plant as particles once all their edges break, uprooted if anchored', () => {
+    const p = makePlants(5, r)[0];
+    expect(releaseOrphans(p)).toEqual([]);
+    const rootSlot = 0;
+    const rootId = p.ids[rootSlot];
+    // Break every edge touching the root.
+    for (let i = p.edges.length - 1; i >= 0; i--) if (p.edges[i].includes(rootId)) hitEdge(p, i, 1e9, 10);
+    const free = releaseOrphans(p);
+    expect(free.length).toBeGreaterThanOrEqual(1);
+    expect(p.freed[rootSlot]).toBe(true);
+    expect(p.anchored[rootSlot]).toBe(false);
+    // Wood comes out in the plant's feed colour; nothing is released twice.
+    expect(free.every((v) => v.colour !== WOOD)).toBe(true);
+    expect(free.some((v) => v.colour === p.feed)).toBe(true);
+    expect(releaseOrphans(p)).toEqual([]);
+  });
+});
+
+describe('pollination', () => {
+  it('stalls growth from feeding alone at the limit', () => {
+    const p = makePlants(9, r)[0];
+    expect(p.limit).toBe(p.ids.length + PLANT.ownGrowth);
+    p.limit = p.ids.length;
+    expect(grow(p, p.ids[1], 10_000, r)).toBe(false);
+  });
+
+  it('opens blooms on well-fed tips only in calm weather', () => {
+    const fresh = () => makePlants(9, r)[0];
+    const touches = new Array(PLANT.cap * 9).fill(PLANT.hunger * PLANT.bloomFeed);
+    const stormy = fresh();
+    feedPlants([stormy], touches, 0, r, false);
+    expect(stormy.bloom.some(Boolean)).toBe(false);
+    const calm = fresh();
+    feedPlants([calm], touches, 0, r, true);
+    const n = calm.bloom.filter(Boolean).length;
+    expect(n).toBeGreaterThan(0);
+    expect(n).toBeLessThanOrEqual(PLANT.maxBlooms);
+    expect(closeBlooms(calm)).toBe(true);
+    expect(calm.bloom.some(Boolean)).toBe(false);
+  });
+
+  it('bursts growth, raises the limit and can drop a seed of the same species, reproducibly', () => {
+    const run = () => {
+      const p = makePlants(21, r)[0];
+      const before = p.ids.length, limit = p.limit;
+      let seed = null;
+      for (let k = 0; k < 6 && !seed; k++) seed = pollinate(p, 1, 100, r, 7);
+      return { p, before, limit, seed };
+    };
+    const a = run(), b = run();
+    expect(a.p.ids.length).toBeGreaterThan(a.before);
+    expect(a.p.limit).toBeGreaterThan(a.limit);
+    expect(a.p.pollinations).toBeGreaterThan(0);
+    expect(a.seed).not.toBeNull();
+    expect(a.seed!.id).toBe(7);
+    expect(a.seed!.species).toBe(a.p.species);
+    expect(a.seed!.edges.length).toBeGreaterThan(0);
+    expect([b.seed!.rootX, b.p.ids.length]).toEqual([a.seed!.rootX, a.p.ids.length]);
   });
 });

@@ -11,11 +11,17 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
-## 0.17.0 · 2026-12-02 · Version history
+## 0.19.0 · 2026-12-02 · Version history
 - **What's new**: after an update, a window shows what changed since the version you last used.
 - **Version history** page (sidebar, under Library), listing every release with a link to its download page. Your installed version is marked.
 - Release notes on GitHub, and in the in-app update banner, now come from this changelog.
 - **Interesting only** filter, on by default: galleries and 🎲 buttons hide rules that die out, freeze, repeat or stop growing, and near-symmetric Particle Life matrices. New Learn page: *Hiding boring rules*.
+
+## 0.18.0 · 2026-12-02 · Swarm Pilot: pollination
+- Plants in Swarm Pilot now **bloom**. Flyers pick up pollen from blooms and carry it to other plants, and you can herd them to where you want it.
+- Pollinated plants make **seeds** and **fruit**, so a garden can spread.
+- Parts of a plant that lose all their branches break free and drift away as particles.
+- Fixed food and ammo going negative after starting a new game.
 
 ## 0.16.0 · 2026-12-02 · Algorithms
 - A new **Algorithms** section with interactive explanations of graphics and game techniques.
