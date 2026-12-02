@@ -278,9 +278,9 @@ export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, 
 
 /** Applies what the GPU reported since the last frame: particles eaten, bites taken, hazards shot. */
 export function applyContacts(s: Ship, d: { bites: number; food: number; ammo: number; kills: number }): void {
-  s.food += d.food;
-  s.kills += d.kills;
-  s.ammo = Math.min(SHIP.maxAmmo, s.ammo + d.ammo * SHIP.ammoPerDot);
+  s.food = Math.max(0, s.food + d.food);
+  s.kills = Math.max(0, s.kills + d.kills);
+  s.ammo = clamp(s.ammo + d.ammo * SHIP.ammoPerDot, 0, SHIP.maxAmmo);
   if (s.shield <= 0) {
     let dmg = d.bites * SHIP.bite;
     const absorbed = Math.min(s.armour, dmg);
