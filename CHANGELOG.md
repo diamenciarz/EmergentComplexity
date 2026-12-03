@@ -11,6 +11,11 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.25.0 · 2026-12-03 · The slime hunter
+- Swarm Pilot has a predator: a slime mould made of thousands of tiny trail-following agents. It follows the scent of your cell and of the flyers and reaches out towards them.
+- Its veins are walls. Dots bounce off them, flyers that touch one are eaten, and your cell can't pass them and burns while it touches one. Shoot a vein to burst it and break free.
+- The slime absorbs blue dots and grows in a spurt where it fed. Red dots wear it down, storms make it spread and calm weather makes it recede. A slime that dies out seeds again later somewhere out of sight.
+
 ## 0.24.0 · 2026-12-03 · Hungry flocks
 - Swarm Pilot flyers are alive: they eat green dots, red dots feed on them, they starve without food, and well-fed flyers lay eggs on plants that hatch into new flyers. The HUD shows how many flyers are alive.
 - Fixed a bug where the first few branches of one plant were moved as if they were flyers.
