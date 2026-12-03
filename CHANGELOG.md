@@ -11,6 +11,11 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.26.0 · 2026-12-03 · Mold walls
+- Swarm Pilot has mold: moss-green strands grown by a convolution automaton (the Slime mould rule) that creep across the map in calm weather and stop in storms. They are walls that don't burn; red dots wear them down and shots break them.
+- Mold feeds on blue dots too and spurts where it fed. New mold is always stamped from a patch known to live, never from random noise.
+- The slime hunter no longer starts from a noisy patch of trail, only from its agents.
+
 ## 0.25.0 · 2026-12-03 · The slime hunter
 - Swarm Pilot has a predator: a slime mould made of thousands of tiny trail-following agents. It follows the scent of your cell and of the flyers and reaches out towards them.
 - Its veins are walls. Dots bounce off them, flyers that touch one are eaten, and your cell can't pass them and burns while it touches one. Shoot a vein to burst it and break free.

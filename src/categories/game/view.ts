@@ -6,7 +6,7 @@ import { getDevice } from '../../gpu/device';
 import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
 import { css, DT, initParticles, PALETTE } from '../particles/model';
-import { seedAgents, seedSpot, slimeDrift, slimeKeep, SlimePatch, slideSlime, solidNear, SLIME } from './slime';
+import { MOLD, moldCentre, seedAgents, seedSpot, slimeDrift, slimeKeep, SlimePatch, slideSlime, solidNear, SLIME, SLIME_CELLS } from './slime';
 import { LIFE, MAX_FLYERS as FLYER_SLOTS, Blast, CellEffects, CHAIN_RING, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
 import { GENE_LABELS, TRAITS } from './dna';
 import { closeBlooms, collectNectar, damagePlants, edgeEnds, feedPlants, hitEdge, isDead, makeFlyers, makePlants, Plant, PLANT, plantBounds, pollinate, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
@@ -92,6 +92,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let slimeMass = 0, slimeDeadAt = -1, slimePatch: SlimePatch | null = null;
   let slimeKills = 0, slimeFlyers = 0, slimeDots = 0, slimeSeeds = 0, lastSlimeBite = 0;
   const bulletPrev = new Map<number, [number, number]>();
+  // The mold: the fraction of the map its strands cover, when it died out, and how many patches were stamped.
+  let moldCover = 0, moldDeadAt = -1, moldSeeds = 0;
 
   // ------------------------------------------------------------------ DOM
   const canvas = h('canvas', { class: 'sp-canvas', 'data-no-expand': true });
@@ -129,7 +131,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     h('div', {}, h('i', { style: { background: css(3) } }), h('i', { style: { background: css(4) } }), h('b', {}, 'Blue, purple'), ' are wildlife, harmless.'),
     h('div', {}, h('i', { style: { background: css(WOOD) } }), h('b', {}, 'Cyan'), ' plants grow where they are fed. Their branches are walls: hide inside from red, but red wears them down, and your shots break them.'),
     h('div', {}, h('i', { style: { background: css(FLYER) } }), h('b', {}, 'Pink'), ' flyers flock and herd the swarms. Harmless.'),
-    h('div', {}, h('i', { style: { background: 'rgb(255,237,178)' } }), h('b', {}, 'Cream'), ' slime veins hunt you and the flyers. They are walls that burn to touch; shoot them to break free. The slime absorbs blue dots and grows in storms.'));
+    h('div', {}, h('i', { style: { background: 'rgb(255,237,178)' } }), h('b', {}, 'Cream'), ' slime veins hunt you and the flyers. They are walls that burn to touch; shoot them to break free. The slime absorbs blue dots and grows in storms.'),
+    h('div', {}, h('i', { style: { background: 'rgb(107,140,66)' } }), h('b', {}, 'Moss'), ' mold strands creep across the map in calm weather. They are walls (harmless to touch) that red wears down and shots break.'));
   const keysHelp = () => h('p', { class: 'sp-keys' },
     ...(mode === 'swim'
       ? [h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'S'), h('kbd', {}, 'D'), ' or arrows to swim in that direction, ']
@@ -222,6 +225,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     eggs = []; hatched = 0; laid = 0; flyersAlive = fl.xs.length; reserved.clear();
     slimeKills = 0; slimeFlyers = 0; slimeDots = 0; slimeSeeds = 0; slimePatch = null;
     seedSlime(rng((s ^ 0x511e) >>> 0));
+    moldCover = 0; moldDeadAt = -1; moldSeeds = 0;
+    const mr = rng((s ^ 0x3017) >>> 0);
+    for (let i = 0; i < MOLD.seeds; i++) stampMold(mr);
     // Run the warm-up in chunks so the page stays responsive on slow adapters.
     while (tick < t0) {
       const n = Math.min(30, t0 - tick);
@@ -250,11 +256,18 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   const seedSlime = (rand: () => number) => {
     if (!gpu) return;
     const [x, y] = seedSpot(ship.x, ship.y, Math.max(0.3, exclusion()), rand);
-    gpu.clearSlime();
-    gpu.seedSlime(seedAgents(x, y, SLIME.startAgents, rand), x, y, SLIME.seedRadius, rand);
+    gpu.seedSlime(seedAgents(x, y, SLIME.startAgents, rand));
     slimeMass = SLIME.startAgents;
     slimeDeadAt = -1;
     slimeSeeds++;
+  };
+
+  /** A patch of living mold, stamped somewhere out of sight. */
+  const stampMold = (rand: () => number) => {
+    if (!gpu) return;
+    const [x, y] = seedSpot(ship.x, ship.y, Math.max(0.25, exclusion()), rand);
+    gpu.stampMold(x, y, Math.floor(rand() * 4));
+    moldSeeds++;
   };
 
   /** The slime grows from what it eats, loses the agents shots kill, and drifts with the weather; when it gets too small it dies, and later seeds again. */
@@ -262,7 +275,16 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     const ate = Math.max(0, c.slimeFlyers - prev.slimeFlyers), dots = Math.max(0, c.slimeDots - prev.slimeDots), killed = Math.max(0, c.slimeKills - prev.slimeKills);
     slimeFlyers += ate; slimeDots += dots; slimeKills += killed;
     const secs = Math.max(0, c.tick - prev.tick) / TICKS_PER_SECOND;
-    slimePatch = { ox: c.slimeOrigin[0], oy: c.slimeOrigin[1], values: c.slimePatch };
+    slimePatch = { ox: c.slimeOrigin[0], oy: c.slimeOrigin[1], values: c.slimePatch, mold: c.moldPatch };
+    // Mold: its coverage steers the season's kernel; when it has died out, a new patch is stamped later.
+    const mt = c.moldTicks - prev.moldTicks;
+    if (mt > 0) {
+      const cells = (c.moldCells - prev.moldCells) / mt;
+      moldCover = cells / SLIME_CELLS;
+      if (cells === 0 && moldDeadAt < 0) moldDeadAt = tick;
+      else if (cells > 0) moldDeadAt = -1;
+    }
+    if (moldDeadAt >= 0 && tick - moldDeadAt > MOLD.reseed * TICKS_PER_SECOND) { stampMold(rng((seed ^ tick ^ 0x3017) >>> 0)); moldDeadAt = -1; }
     if (slimeDeadAt >= 0) {
       if (tick - slimeDeadAt > SLIME.reseed * TICKS_PER_SECOND) seedSlime(rng((seed ^ tick ^ 0x51) >>> 0));
       return;
@@ -278,7 +300,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     ship.x = r.x; ship.y = r.y;
     if (r.hitX) ship.vx = 0;
     if (r.hitY) ship.vy = 0;
-    if (phase === 'playing' && ship.shield <= 0 && solidNear(slimePatch, ship.x, ship.y, SHIP.radius * 1.2)) {
+    if (phase === 'playing' && ship.shield <= 0 && solidNear(slimePatch, ship.x, ship.y, SHIP.radius * 1.2, true)) {
       const dmg = SLIME.bite / TICKS_PER_SECOND, absorbed = Math.min(ship.armour, dmg);
       ship.armour -= absorbed; ship.hull -= dmg - absorbed;
       if (tick - lastSlimeBite > TICKS_PER_SECOND / 3) { flash = Math.max(flash, 0.3); lastSlimeBite = tick; }
@@ -444,7 +466,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     for (let i = 0; i < MAX_SPAWNS; i++) if (!spawnSlots[i] && spawnQueue.length) spawnSlots[i] = spawnQueue.shift()!;
     const st = shipStats(ship);
     const cell: CellEffects = { mouth: SHIP.radius * st.mouth, repulsor: st.repulsor, escort: st.escort, camo: ship.camo > 0, bait: ship.bait, flee: st.pheromone ? -0.4 : 1 };
-    const slime = { keep: slimeKeep(danger(world, tick)), agents: Math.round(slimeMass), shipScent: alive && ship.camo <= 0 ? SLIME.shipScent : 0 };
+    const slime = { keep: slimeKeep(danger(world, tick)), agents: Math.round(slimeMass), shipScent: alive && ship.camo <= 0 ? SLIME.shipScent : 0, moldCentre: moldCentre(danger(world, tick), moldCover) };
     gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion(), spawnSlots, blasts, topSpeed, cell, slime);
     blasts = blasts.filter((b) => --b.frames > 0);
   };
@@ -554,6 +576,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
       `  thorns           ${thornKills} red dots killed on thorny branches`,
       `  slime            ${slimeDeadAt >= 0 ? 'dead, seeds again soon' : `${Math.round(slimeMass)} agents`} on a ${SLIME.size}² trail map, ${slimeFlyers} flyers eaten, ${slimeDots} blue dots absorbed, ${slimeKills} agents shot, ${slimeSeeds} seeds`,
+      `  mold             ${(moldCover * 100).toFixed(1)}% of the map, kernel centre ${moldCentre(danger(world, tick), moldCover).toFixed(3)}, ${moldSeeds} patches stamped${moldDeadAt >= 0 ? ', died out' : ''}`,
       `  flocks           ${flyersAlive} alive, ${died} starved or eaten, ${laid} eggs laid, ${hatched} hatched, ${eggs.length} waiting`,
       `  speed cap        ${(capRate * 100).toFixed(1)}% of particle steps held to ${topSpeed} world widths/s (SHIP.dotTopSpeed)`,
       `  plant growth     ${growth} events, ${broken} edges broken, ${released} vertices freed, ${pickups} pollen picked up, ${stolen} lost to red, ${pollinations} pollinations, ${seeds} seeds, ${ship.nectar} nectar, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
@@ -1096,11 +1119,11 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmSlime = (dx = 0.08) => {
     if (!gpu) return;
     const r = rng(7), x = (ship.x + dx) % 1, y = ship.y;
-    gpu.clearSlime();
-    gpu.seedSlime(seedAgents(x, y, SLIME.startAgents, r), x, y, SLIME.seedRadius, r);
+    gpu.seedSlime(seedAgents(x, y, SLIME.startAgents, r));
     slimeMass = SLIME.startAgents; slimeDeadAt = -1;
   };
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ slimeMass, slimeDeadAt, slimeFlyers, slimeDots, slimeKills, slimeSeeds, slimeWall: slimePatch ? Array.from(slimePatch.values).filter((v) => v > SLIME.wall).length : -1, energySum: energy ? energy.reduce((a, b) => a + b, 0) : 0, flyersAlive, died, laid, hatched, capped, nectar: ship.nectar, traits: ship.traits, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmMold = (dx = 0.05) => { gpu?.stampMold((ship.x + dx) % 1, ship.y); };
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ moldCover, moldDeadAt, moldSeeds, slimeMass, slimeDeadAt, slimeFlyers, slimeDots, slimeKills, slimeSeeds, slimeWall: slimePatch ? Array.from(slimePatch.values).filter((v) => v > SLIME.wall).length : -1, energySum: energy ? energy.reduce((a, b) => a + b, 0) : 0, flyersAlive, died, laid, hatched, capped, nectar: ship.nectar, traits: ship.traits, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
   showOverlay();
   void getDevice().then((device) => {
     if (disposed) return;

@@ -76,6 +76,56 @@ export const SLIME = {
   patch: 5,
 };
 
+/**
+ * Mold: a second, slower growth on the same grid (the fourth number of each cell), run by a plain
+ * convolution automaton, the "Slime mould" rule of the convolution automata: each cell becomes
+ * act(Σ kernel × neighbours) with act(x) = 1 − 1/(0.89x² + 1). Its strands are walls but don't burn.
+ * Small changes to the kernel's centre weight decide whether it spreads, holds or recedes, so the
+ * seasons move that weight, and where it fed (on the same blue dots as the slime) it grows faster.
+ * Random noise rarely survives this rule, so new mold is always stamped from a patch known to live.
+ */
+export const MOLD = {
+  corner: 0.8,
+  edge: -0.85,
+  /** Centre weight in calm weather (spreads) and in a storm (holds still; above about −0.16 young patches die). */
+  centreCalm: -0.225,
+  centreStorm: -0.17,
+  /** Extra centre weight where the mold fed recently (more negative grows faster). */
+  feedCentre: -0.05,
+  /** Above this coverage of the map, calm weather stops helping it spread. */
+  maxCover: 0.18,
+  /** Mold above this, averaged over a cell and its eight neighbours (the strands are a fine checkerboard), is a wall. */
+  wall: 0.3,
+  /** Mold a red dot rubs off each time it hits a strand. */
+  redWear: 0.15,
+  /** Mold patches the map starts with, and seconds before a new one is stamped after it dies out. */
+  seeds: 3,
+  reseed: 40,
+};
+
+/** A small patch of mold that lives and grows under the calm kernel (found by running the rule from noise). 11 × 11, row by row. */
+export const MOLD_STAMP_W = 11;
+export const MOLD_STAMP = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0.01, 0.02, 0.17, 0.13, 0.24, 0.06, 0.04, 0, 0, 0,
+  0, 0.02, 0, 0.19, 0.01, 0.26, 0, 0.05, 0, 0, 0,
+  0, 0.22, 0.23, 0.66, 0.46, 0.71, 0.35, 0.41, 0.02, 0.02, 0,
+  0, 0.18, 0.01, 0.49, 0.05, 0.53, 0.03, 0.3, 0, 0.02, 0,
+  0, 0.4, 0.4, 0.77, 0.54, 0.8, 0.5, 0.6, 0.07, 0.06, 0,
+  0, 0.16, 0.01, 0.48, 0.05, 0.53, 0.02, 0.3, 0, 0.02, 0,
+  0, 0.19, 0.2, 0.63, 0.44, 0.7, 0.35, 0.41, 0.02, 0.02, 0,
+  0, 0.01, 0, 0.15, 0, 0.24, 0, 0.05, 0, 0, 0,
+  0, 0.01, 0.01, 0.14, 0.12, 0.22, 0.06, 0.04, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/** The kernel's centre weight for the weather, held back from spreading once the mold covers too much. */
+export function moldCentre(danger: number, cover: number): number {
+  let c = MOLD.centreCalm + (MOLD.centreStorm - MOLD.centreCalm) * danger;
+  if (cover > MOLD.maxCover) c = Math.max(c, MOLD.centreStorm);
+  return c;
+}
+
 /** The colour the slime absorbs (the blue wildlife dots). */
 export const SLIME_FOOD = 3;
 
@@ -113,9 +163,12 @@ export function seedSpot(x: number, y: number, away: number, rand: () => number)
  * The trail patch around the cell, as the GPU last saw it: `values[(dy + p) * W + dx + p]` is the trail
  * in cell (ox + dx, oy + dy). `solidNear` says whether a disc of radius r at (x, y) overlaps a wall cell.
  */
-export interface SlimePatch { ox: number; oy: number; values: Float32Array }
+export interface SlimePatch { ox: number; oy: number; values: Float32Array; mold?: Float32Array }
 
-export function solidNear(patch: SlimePatch | null, x: number, y: number, r: number): boolean {
+/** Whether patch cell k is a wall (slime vein or mold strand), and whether it burns (slime only). */
+const solidAt = (patch: SlimePatch, k: number) => patch.values[k] > SLIME.wall || (!!patch.mold && patch.mold[k] > MOLD.wall);
+
+export function solidNear(patch: SlimePatch | null, x: number, y: number, r: number, burnOnly = false): boolean {
   if (!patch) return false;
   const S = SLIME.size, p = SLIME.patch;
   const cx = x * S, cy = y * S, rr = r * S;
@@ -126,7 +179,8 @@ export function solidNear(patch: SlimePatch | null, x: number, y: number, r: num
       let dx = gx - patch.ox, dy = gy - patch.oy;
       dx -= Math.round(dx / S) * S; dy -= Math.round(dy / S) * S;
       if (Math.abs(dx) > p || Math.abs(dy) > p) continue;
-      if (patch.values[(dy + p) * PATCH_W + dx + p] <= SLIME.wall) continue;
+      const k = (dy + p) * PATCH_W + dx + p;
+      if (burnOnly ? patch.values[k] <= SLIME.wall : !solidAt(patch, k)) continue;
       // Closest point of the cell square to the disc centre.
       const nx = Math.max(gx, Math.min(cx, gx + 1)), ny = Math.max(gy, Math.min(cy, gy + 1));
       if (Math.hypot(nx - cx, ny - cy) < rr) return true;
