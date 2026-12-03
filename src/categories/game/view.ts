@@ -6,12 +6,12 @@ import { getDevice } from '../../gpu/device';
 import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
 import { css, DT, initParticles, PALETTE } from '../particles/model';
-import { Blast, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
+import { Blast, CellEffects, CHAIN_RING, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
 import { closeBlooms, collectNectar, damagePlants, edgeEnds, feedPlants, hitEdge, isDead, makeFlyers, makePlants, Plant, PLANT, plantBounds, pollinate, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
 import {
   AMMO, applyContacts, Bullet, ControlMode, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
   seasonName, seedFromQuery, startTick, K_ALL, WOOD, FLYER, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
-  buyUpgrade, MAX_LEVEL, shipStats, UPGRADE_COST, UPGRADES,
+  BRANCHES, canEvolve, evolve, EVOLUTION, hasTrait, shipStats, useAbility,
 } from './world';
 
 const BG: [number, number, number] = [0.025, 0.03, 0.045];
@@ -19,7 +19,7 @@ const BG: [number, number, number] = [0.025, 0.03, 0.045];
 const WARMUP = 300;
 const FORECAST_SECONDS = 180;
 
-type Phase = 'loading' | 'ready' | 'playing' | 'paused' | 'over';
+type Phase = 'loading' | 'ready' | 'playing' | 'paused' | 'evolve' | 'over';
 
 const MODE_KEY = 'swarm-pilot.controls';
 function loadMode(): ControlMode {
@@ -120,7 +120,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     ...(mode === 'swim'
       ? [h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'S'), h('kbd', {}, 'D'), ' or arrows to swim in that direction, ']
       : [h('kbd', {}, 'W'), h('kbd', {}, 'A'), h('kbd', {}, 'D'), ' or arrows to steer, ', h('kbd', {}, 'S'), ' to back off, ', h('kbd', {}, 'Q'), h('kbd', {}, 'E'), ' to slide sideways, ']),
-    h('kbd', {}, 'M'), ' switch controls, ', h('kbd', {}, 'Space'), ' to shoot, ', h('kbd', {}, 'P'), ' pause, ', h('kbd', {}, 'R'), ' restart, ', h('kbd', {}, 'N'), ' new map, mouse wheel to zoom, ', h('kbd', {}, '`'), ' developer stats.');
+    h('kbd', {}, 'M'), ' switch controls, ', h('kbd', {}, 'Space'), ' to shoot, ', h('kbd', {}, 'T'), ' evolve, ', h('kbd', {}, 'B'), h('kbd', {}, 'C'), ' abilities once evolved, ', h('kbd', {}, 'P'), ' pause, ', h('kbd', {}, 'R'), ' restart, ', h('kbd', {}, 'N'), ' new map, mouse wheel to zoom, ', h('kbd', {}, '`'), ' developer stats.');
 
   const showOverlay = () => {
     overlay.hidden = phase === 'playing';
@@ -136,6 +136,26 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
         h('p', {}, `Season at launch: ${seasonName(d)}.`),
         keysHelp(),
         h('button', { class: 'btn primary', onclick: () => launch() }, 'Launch (Enter)')));
+      return;
+    }
+    if (phase === 'evolve') {
+      const node = (id: string) => {
+        const m = EVOLUTION.find((x) => x.id === id)!;
+        const owned = hasTrait(ship, id);
+        const open = canEvolve(ship, id);
+        const locked = !owned && !!m.requires && !hasTrait(ship, m.requires);
+        return h('button', {
+          class: `sp-evo-node${owned ? ' owned' : open ? ' open' : locked ? ' locked' : ''}`,
+          disabled: !open,
+          title: m.what,
+          onclick: () => { if (evolve(ship, id)) { bought = { i: EVOLUTION.indexOf(m), t: performance.now() }; showOverlay(); } },
+        }, h('b', {}, m.name), h('span', {}, m.what), h('em', {}, owned ? 'evolved' : `${m.cost} nectar`));
+      };
+      overlay.replaceChildren(h('div', { class: 'sp-card sp-evo-card' },
+        h('h1', {}, 'Evolve'),
+        h('p', {}, `You have ${ship.nectar} nectar. Pollinated plants grow golden berries: touch them to collect nectar. Each branch is a direction your cell can mutate in; a mutation needs the one above it.`),
+        h('div', { class: 'sp-evo' }, ...BRANCHES.map((b) => h('div', { class: 'sp-evo-branch' }, h('h4', {}, b), ...EVOLUTION.filter((m) => m.branch === b).map((m) => node(m.id))))),
+        h('button', { class: 'btn primary', onclick: () => setPhase('playing') }, 'Back to the game (T)')));
       return;
     }
     if (phase === 'paused') {
@@ -334,7 +354,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     forcesAt(world, tick, forces);
     const gb: GpuBullet[] = bullets.map((b) => ({ x: b.x, y: b.y, slot: b.id, uid: b.uid }));
     for (let i = 0; i < MAX_SPAWNS; i++) if (!spawnSlots[i] && spawnQueue.length) spawnSlots[i] = spawnQueue.shift()!;
-    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion(), spawnSlots, blasts, topSpeed);
+    const st = shipStats(ship);
+    const cell: CellEffects = { mouth: SHIP.radius * st.mouth, repulsor: st.repulsor, escort: st.escort, camo: ship.camo > 0, bait: ship.bait, flee: st.pheromone ? -0.4 : 1 };
+    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion(), spawnSlots, blasts, topSpeed, cell);
     blasts = blasts.filter((b) => --b.frames > 0);
   };
 
@@ -366,7 +388,10 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     else if (k === 'p') { if (phase === 'playing') setPhase('paused'); else if (phase === 'paused') setPhase('playing'); }
     else if (k === 'r') void loadMap(seed);
     else if (k === 'n') void loadMap(randomSeed());
-    else if (k >= '1' && k <= String(UPGRADES.length)) { if (phase === 'playing' || phase === 'paused') { const i = Number(k) - 1; if (buyUpgrade(ship, i)) bought = { i, t: performance.now() }; } }
+    else if (k === 't') { if (phase === 'playing' || phase === 'paused') setPhase('evolve'); else if (phase === 'evolve') setPhase('playing'); }
+    else if (k === 'escape' && phase === 'evolve') setPhase('playing');
+    else if (k === 'b') { if (phase === 'playing') useAbility(ship, 'bait'); }
+    else if (k === 'c') { if (phase === 'playing') useAbility(ship, 'camo'); }
     else if (k === 'f') toggleFocus();
     else if (k === 'm') toggleMode();
     else if (k === '`' || e.key === 'F3') { e.preventDefault(); toggleDebug(); }
@@ -477,12 +502,20 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     }
     // A bullet that destroyed something is used up.
     // A bullet that hit a red dot bursts there: every red dot within the blast radius goes too.
-    const radius = shipStats(ship).blast;
+    const st = shipStats(ship);
+    const radius = st.blast;
     for (const b of bullets) {
       if (c.spent[b.id] < b.uid) continue;
       const x = c.blast[2 * b.id], y = c.blast[2 * b.id + 1];
-      blasts.push({ x, y, radius, frames: 3 });
+      blasts.push({ x, y, radius, chain: st.chain ? 2 : 0, frames: 3 });
       booms.push({ x, y, r: radius, t: performance.now() });
+    }
+    // Chain shot: red dots a blast destroyed burst in turn, a little smaller each generation.
+    const fresh = Math.min(CHAIN_RING, Math.max(0, c.chained - last.chained));
+    for (let j = 0; j < fresh; j++) {
+      const e = c.chain[(c.chained - 1 - j) % CHAIN_RING];
+      blasts.push({ x: e.x, y: e.y, radius: radius * 0.75, chain: e.left, frames: 2 });
+      booms.push({ x: e.x, y: e.y, r: radius * 0.75, t: performance.now() });
     }
     blasts = blasts.slice(-MAX_BLASTS);
     bullets = bullets.filter((b) => c.spent[b.id] < b.uid);
@@ -517,7 +550,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
             stepShip(ship, { thrust: false, reverse: false, left: false, right: false, fire: false }, bullets, 0);
           }
           collideWithPlants(x0, y0);
-          if (phase === 'playing') ship.nectar += collectNectar(plants, ship.x, ship.y, SHIP.radius * SHIP.nectarReach);
+          if (phase === 'playing') ship.nectar += collectNectar(plants, ship.x, ship.y, SHIP.radius * SHIP.nectarReach * shipStats(ship).mouth);
         }
         upload(phase === 'playing');
         gpu.step(n);
@@ -646,6 +679,18 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       }
     }
 
+    // Attractor bait: a pulsing lure that red dots swarm to.
+    if (ship.bait) {
+      const [x, y] = toScreen(ship.bait.x, ship.bait.y);
+      const k = 0.7 + 0.3 * Math.sin(performance.now() / 120);
+      const rr = Math.max(8, base * world.r * 0.6) * k;
+      const grad = g.createRadialGradient(x, y, 0, x, y, rr * 2);
+      grad.addColorStop(0, 'rgba(255,120,160,0.95)');
+      grad.addColorStop(1, 'rgba(255,60,90,0)');
+      g.fillStyle = grad;
+      g.beginPath(); g.arc(x, y, rr * 2, 0, Math.PI * 2); g.fill();
+    }
+
     // Bullets, at their wrapped offset from the ship.
     for (const b of bullets) {
       let dx = b.x - ship.x, dy = b.y - ship.y;
@@ -659,7 +704,12 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     }
 
     // The player: a small cell with a wobbling membrane, a nucleus and a flagellum that beats when it moves.
-    if (phase !== 'over') drawCell(g, cx, cy, Math.max(9, SHIP.radius * base * 1.15));
+    if (phase !== 'over') {
+      // Camouflaged: the cell fades out while red dots lose track of it.
+      g.globalAlpha = ship.camo > 0 ? 0.35 + 0.1 * Math.sin(performance.now() / 90) : 1;
+      drawCell(g, cx, cy, Math.max(9, SHIP.radius * base * 1.15));
+      g.globalAlpha = 1;
+    }
 
     // Status: hull, ammo, food, kills, time.
     const pad = 14;
@@ -700,39 +750,42 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     drawUpgrades(g, H, pad);
   };
 
-  /** Bottom-left: nectar and the upgrades it buys (keys 1–4). */
+  /** Bottom-left: nectar, what it can evolve, and the abilities' cooldowns. */
   const drawUpgrades = (g: CanvasRenderingContext2D, H: number, pad: number) => {
-    const rowH = 20, w = 340, h = 30 + UPGRADES.length * rowH;
+    const ready = EVOLUTION.filter((m) => canEvolve(ship, m.id)).length;
+    const abilities: [string, string, number, number][] = [];
+    if (hasTrait(ship, 'bait')) abilities.push(['B', 'Bait', ship.bait ? -1 : ship.baitCooldown, SHIP.baitCooldown * TICKS_PER_SECOND]);
+    if (hasTrait(ship, 'camo')) abilities.push(['C', 'Camouflage', ship.camo > 0 ? -1 : ship.camoCooldown, SHIP.camoCooldown * TICKS_PER_SECOND]);
+    const w = 300, h = 34 + abilities.length * 18;
     const x0 = pad - 8, y0 = H - pad - h + 8;
     g.fillStyle = 'rgba(10,13,20,0.6)';
     roundRect(g, x0, y0, w, h, 8); g.fill();
     g.font = '600 13px Inter, system-ui, sans-serif';
     g.fillStyle = 'rgb(255,200,70)';
-    g.beginPath(); g.arc(pad + 5, y0 + 15, 5, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(pad + 5, y0 + 17, 5, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#e8ecf4';
-    g.fillText(`${ship.nectar} nectar`, pad + 16, y0 + 15);
-    g.fillStyle = '#8d93a3';
+    g.fillText(`${ship.nectar} nectar`, pad + 16, y0 + 17);
+    const pulse = ready > 0 ? 0.6 + 0.4 * Math.sin(performance.now() / 200) : 1;
+    g.fillStyle = ready > 0 ? `rgba(253,230,138,${pulse})` : '#8d93a3';
     g.font = '12px Inter, system-ui, sans-serif';
-    g.fillText('pollinate plants, then touch the gold', pad + 90, y0 + 15);
-    const now = performance.now();
-    UPGRADES.forEach((u, i) => {
-      const y = y0 + 30 + i * rowH + rowH / 2 - 4;
-      const lvl = ship.up[i];
-      const cost = lvl < MAX_LEVEL ? UPGRADE_COST[lvl] : 0;
-      const can = lvl < MAX_LEVEL && ship.nectar >= cost;
-      const flash = bought.i === i && now - bought.t < 600;
-      g.font = '600 12px Inter, system-ui, sans-serif';
-      g.fillStyle = flash ? '#fde68a' : can ? '#e8ecf4' : '#8d93a3';
-      g.fillText(`${i + 1}  ${u.name}`, pad, y);
-      for (let k = 0; k < MAX_LEVEL; k++) {
-        g.fillStyle = k < lvl ? 'rgb(255,200,70)' : 'rgba(255,255,255,0.18)';
-        g.beginPath(); g.arc(pad + 122 + k * 11, y, 3.5, 0, Math.PI * 2); g.fill();
-      }
-      g.font = '12px Inter, system-ui, sans-serif';
-      g.fillStyle = can ? 'rgb(255,200,70)' : '#8d93a3';
-      g.fillText(lvl < MAX_LEVEL ? `${cost} nectar` : 'max', pad + 162, y);
+    g.fillText(ready > 0 ? `T: evolve (${ready} ready)` : `T: evolution tree · ${ship.traits.length} evolved`, pad + 96, y0 + 17);
+    abilities.forEach(([key, name, cd, full], i) => {
+      const y = y0 + 36 + i * 18;
+      g.fillStyle = '#e8ecf4';
+      g.fillText(`${key}  ${name}`, pad, y);
+      const bw = 120, bx = pad + 120;
+      g.fillStyle = 'rgba(255,255,255,0.12)';
+      g.fillRect(bx, y - 4, bw, 8);
+      g.fillStyle = cd < 0 ? '#93c5fd' : cd === 0 ? '#4ade80' : '#8d93a3';
+      g.fillRect(bx, y - 4, bw * (cd < 0 ? 1 : 1 - cd / full), 8);
     });
+    if (bought.i >= 0 && performance.now() - bought.t < 1500) {
+      g.fillStyle = '#fde68a';
+      g.font = '600 13px Inter, system-ui, sans-serif';
+      g.fillText(`Evolved: ${EVOLUTION[bought.i].name}`, pad, y0 - 12);
+    }
   };
+
 
   const drawCell = (g: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
     const now = performance.now() / 1000;
@@ -846,10 +899,11 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
 
   // ---------------------------------------------------------------- start
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmGo = (i: number) => { const p = plants[i % plants.length]; const b = plantBounds(p); ship.x = (b.x + b.r + 0.01) % 1; ship.y = b.y; ship.vx = ship.vy = 0; };
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmNectar = (n: number) => { ship.nectar += n; };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmTop = (v: number) => { topSpeed = v; };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBloom = () => { for (const p of plants) { for (let s = 0; s < Math.min(p.ids.length, 12); s++) p.bloom[s] = !p.freed[s]; uploadPlant(p, true); } };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBreak = (i: number, k: number) => { const p = plants[i % plants.length]; for (let e = Math.min(k, p.edges.length) - 1; e >= 0; e--) hitEdge(p, e, 1e9, tick); };
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ capped, nectar: ship.nectar, up: ship.up, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ capped, nectar: ship.nectar, traits: ship.traits, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
   showOverlay();
   void getDevice().then((device) => {
     if (disposed) return;
