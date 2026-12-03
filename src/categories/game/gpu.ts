@@ -1,6 +1,6 @@
 import { DT, frictionFactor, gridSize, Particles, PALETTE } from '../particles/model';
 import { tileCounts } from '../particles/gpu';
-import { AMMO, FLYER, FOOD, HAZARD, K_ALL, MAX_BULLETS, SHIP, WorldSpec } from './world';
+import { AMMO, FLYER, FOOD, HAZARD, K_ALL, MAX_BULLETS, SHIP, TICKS_PER_SECOND, WorldSpec } from './world';
 
 /**
  * The Particle Life GPU step from ../particles/gpu.ts, extended for the game:
@@ -46,6 +46,9 @@ export const MAX_EDGES = 9 * 220;
 export const MAX_EXTRA = EDGE_BASE + MAX_EDGES;
 /** Freed plant vertices waiting to become particles: each request moves one particle of its colour, from out of sight, to the vertex. */
 export const MAX_SPAWNS = 8;
+/** Bullet blasts in effect this frame: every red dot inside one is destroyed. */
+export const MAX_BLASTS = 4;
+export interface Blast { x: number; y: number; radius: number }
 export interface SpawnRequest { x: number; y: number; colour: number; uid: number }
 export const EMPTY = 15;
 export const EDGE = 14;
@@ -76,7 +79,11 @@ const C_EDGE = C_PUSH + 2 * MAX_STATIC;
 const C_SPAWN = C_EDGE + MAX_EDGES;
 /** Then per plant vertex slot, how many pollen-carrying flyers of its species (from another plant) touched it. */
 const C_POLLEN = C_SPAWN + MAX_SPAWNS;
-const COUNTERS = C_POLLEN + MAX_STATIC;
+/** Then per bullet slot, where the bullet that hit something was (x, y as f32 bits): the centre of its blast. */
+const C_BLAST = C_POLLEN + MAX_STATIC;
+/** Then how many particle-steps ran into the speed cap (a debug statistic). */
+const C_CAPPED = C_BLAST + 2 * MAX_BULLETS;
+const COUNTERS = C_CAPPED + 1;
 /** Slots in the header: pollen picked up from blooms, and pollen loads red particles knocked off. */
 const C_PICKUP = 5;
 const C_STOLEN = 6;
@@ -124,6 +131,8 @@ struct Game {
   flock: array<vec4f, 3>,
   bullets: array<vec4f, ${MAX_BULLETS}>, // x, y, slot, uid (bits of a u32)
   spawns: array<vec4f, ${MAX_SPAWNS}>,   // x, y, colour, uid (bits of a u32; 0 = none)
+  blasts: array<vec4f, ${MAX_BLASTS}>,   // x, y, radius (0 = none)
+  limits: vec4f,    // top particle speed (velocity units; 0 = none)
 };
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read_write> A: array<vec4f>;
@@ -425,7 +434,18 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
     let dist = length(d);
     if (dist > 0.0 && dist < P.r) { f += d / dist * curve(dist / P.r, ammoEntry) * 3.0; }
     if (ti == ${HAZARD}u && dist < G.misc.y && shot == 0u) {
-      if (atomicMax(&C[slot], uid) < uid) { shot = 1u; }
+      if (atomicMax(&C[slot], uid) < uid) {
+        shot = 1u;
+        // The bullet bursts here; the CPU reads the spot and sets off a blast around it.
+        atomicStore(&C[${C_BLAST}u + 2u * u32(bl.z)], bitcast<u32>(pi.x));
+        atomicStore(&C[${C_BLAST}u + 2u * u32(bl.z) + 1u], bitcast<u32>(pi.y));
+      }
+    }
+  }
+  if (ti == ${HAZARD}u && shot == 0u) {
+    for (var q = 0u; q < ${MAX_BLASTS}u; q++) {
+      let bz = G.blasts[q];
+      if (bz.z > 0.0 && length(wrapd(bz.xy - pi.xy)) < bz.z) { shot = 1u; break; }
     }
   }
 
@@ -468,7 +488,10 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   if (eaten) {
     A[i] = vec4f(respawn(i), 0.0, 0.0);
   } else {
-    let v0 = pi.zw * P.fric + f * (P.r * P.force * P.dt);
+    var v0 = pi.zw * P.fric + f * (P.r * P.force * P.dt);
+    // Speed cap: big swarms can't cross the map faster than the cell can dodge.
+    let sp = length(v0);
+    if (G.limits.x > 0.0 && sp > G.limits.x) { v0 = v0 * (G.limits.x / sp); atomicAdd(&C[${C_CAPPED}u], 1u); }
     let cr = collide(pi.xy, v0 * P.dt, v0, P.r * G.flock[2].z, ti == ${HAZARD}u);
     let v = cr.zw;
     var x = pi.xy + cr.xy;
@@ -530,7 +553,7 @@ export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
 /** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
-export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -590,7 +613,7 @@ export class GameGpu {
     this.starts = device.createBuffer({ size: 2 * (MAX_CELLS + 1) * 4, usage: S });
     this.matrix = device.createBuffer({ size: K_ALL * K_ALL * 4, usage: S });
     this.params = device.createBuffer({ size: 48, usage: U });
-    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS), usage: U });
+    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 1), usage: U });
     this.counters = device.createBuffer({ size: COUNTERS * 4, usage: S });
     this.staging = device.createBuffer({ size: COUNTERS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.viewBuf = device.createBuffer({ size: VIEW_BYTES, usage: U });
@@ -689,11 +712,11 @@ export class GameGpu {
   }
 
   /** Per-frame inputs: the current matrix and ship reactions, the ship and the bullets. */
-  setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number, spawns: (SpawnRequest | null)[] = []): void {
+  setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number, spawns: (SpawnRequest | null)[] = [], blasts: Blast[] = [], topSpeed = 0): void {
     const m = new Float32Array(K_ALL * K_ALL);
     m.set(matrix.slice(0, K_ALL * K_ALL));
     this.device.queue.writeBuffer(this.matrix, 0, m);
-    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS));
+    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 1));
     const f = new Float32Array(buf), u = new Uint32Array(buf);
     f.set([sx, sy, SHIP.reach * w.r, SHIP.radius, SHIP.pull, SHIP.bulletRadius, exclusion, alive ? 1 : 0]);
     u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length); u[10] = this.extras; u[11] = MAX_STATIC;
@@ -702,6 +725,10 @@ export class GameGpu {
     bullets.slice(0, MAX_BULLETS).forEach((b, i) => { f.set([b.x, b.y, b.slot], 32 + i * 4); u[35 + i * 4] = b.uid >>> 0; });
     const s0 = 32 + MAX_BULLETS * 4;
     spawns.slice(0, MAX_SPAWNS).forEach((q, i) => { if (!q) return; f.set([q.x, q.y, q.colour], s0 + i * 4); u[s0 + 3 + i * 4] = q.uid >>> 0; });
+    const b0 = s0 + MAX_SPAWNS * 4;
+    blasts.slice(0, MAX_BLASTS).forEach((q, i) => f.set([q.x, q.y, q.radius], b0 + i * 4));
+    // Top speed in world widths per second, as a velocity (positions move by v·dt per step, TICKS_PER_SECOND steps a second).
+    f[b0 + MAX_BLASTS * 4] = topSpeed > 0 ? topSpeed / (DT * TICKS_PER_SECOND) : 0;
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
 
@@ -775,7 +802,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
     } catch {
       return null;
     } finally {

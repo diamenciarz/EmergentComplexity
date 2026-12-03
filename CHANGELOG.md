@@ -11,6 +11,11 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.21.0 · 2026-12-03 · Nectar, upgrades and blasts
+- Swarm Pilot: pollinating a plant grows a golden nectar berry. Touch it to collect it, then press 1–4 to buy upgrades: faster flagellum, tougher membrane, bigger spore bursts with more ammo, and a shield that regrows.
+- Shots now burst on impact and destroy every red dot nearby, so one shot can clear a small cluster.
+- Dots have a top speed just above your cell's, so big red swarms can no longer cross the map in an instant.
+
 ## 0.20.1 · 2026-12-03 · Swarm Pilot new map fix
 - Swarm Pilot no longer freezes when you start a new map or restart during a game.
 
