@@ -11,6 +11,10 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.24.0 · 2026-12-03 · Hungry flocks
+- Swarm Pilot flyers are alive: they eat green dots, red dots feed on them, they starve without food, and well-fed flyers lay eggs on plants that hatch into new flyers. The HUD shows how many flyers are alive.
+- Fixed a bug where the first few branches of one plant were moved as if they were flyers.
+
 ## 0.23.0 · 2026-12-03 · Plant DNA
 - Swarm Pilot plants now have DNA: four genes that each trade one strength for another (tough or fast-growing, dense shelter or tall reach, rich fruit or many blooms, deep roots or far-flying seeds), a food colour, and traits.
 - Traits: thorns kill red dots but scratch you and keep flyers away, glowing blooms draw flyers and red, toxic branches burst into poison when they break, you can slip through hollow stems, and regrowing plants heal broken branches. Every trait slows growth.

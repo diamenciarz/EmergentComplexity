@@ -1,12 +1,12 @@
 import { addBookmark, thumbnail } from '../../bookmarks/store';
 import { h, toast } from '../../ui/dom';
 import { replaceQuery } from '../../router';
-import { randomSeed } from '../../lib/rng';
+import { randomSeed, rng } from '../../lib/rng';
 import { getDevice } from '../../gpu/device';
 import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
 import { css, DT, initParticles, PALETTE } from '../particles/model';
-import { Blast, CellEffects, CHAIN_RING, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
+import { LIFE, MAX_FLYERS as FLYER_SLOTS, Blast, CellEffects, CHAIN_RING, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
 import { GENE_LABELS, TRAITS } from './dna';
 import { closeBlooms, collectNectar, damagePlants, edgeEnds, feedPlants, hitEdge, isDead, makeFlyers, makePlants, Plant, PLANT, plantBounds, pollinate, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
 import {
@@ -78,6 +78,11 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let blasts: (Blast & { frames: number })[] = [];
   let booms: { x: number; y: number; r: number; t: number; poison?: boolean }[] = [];
   let thornKills = 0, lastScratch = 0;
+  // Hungry flocks: eggs laid on plants hatch into free flyer slots (slots whose flyer starved or was eaten).
+  let eggs: { x: number; y: number; at: number }[] = [];
+  let hatched = 0, laid = 0, died = 0, flyersAlive = 0;
+  const reserved = new Set<number>();
+  let energy: Uint32Array | null = null;
   let bought = { i: -1, t: 0 };
   let impacts = 0;
   let bounds: { x: number; y: number; r: number }[] = [];
@@ -205,7 +210,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     gpu.useStatics();
     for (const p of plants) uploadPlant(p, true);
     const fl = makeFlyers(s, MAX_FLYERS);
-    gpu.setFlyers(fl.xs, fl.ys, fl.vxs, fl.vys);
+    const er = rng((s ^ 0xe6e7) >>> 0);
+    gpu.setFlyers(fl.xs, fl.ys, fl.vxs, fl.vys, fl.xs.map(() => Math.round(LIFE.start[0] + er() * (LIFE.start[1] - LIFE.start[0]))));
+    eggs = []; hatched = 0; laid = 0; flyersAlive = fl.xs.length; reserved.clear();
     // Run the warm-up in chunks so the page stays responsive on slow adapters.
     while (tick < t0) {
       const n = Math.min(30, t0 - tick);
@@ -361,6 +368,24 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     for (const p of changed) uploadPlant(p, false);
   };
 
+  /** Eggs hatch after LIFE.hatch seconds, into a flyer slot that is free (its flyer died). */
+  const hatchEggs = () => {
+    if (!gpu || !energy) return;
+    const due = eggs.filter((e) => tick - e.at >= LIFE.hatch * TICKS_PER_SECOND);
+    if (!due.length) return;
+    const hr = rng((seed ^ tick) >>> 0);
+    for (const e of due) {
+      let slot = -1;
+      for (let i = 0; i < FLYER_SLOTS; i++) if (energy[i] === 0 && !reserved.has(i)) { slot = i; break; }
+      if (slot < 0) break; // no room: the egg waits
+      reserved.add(slot);
+      const a = hr() * Math.PI * 2;
+      gpu.setFlyer(slot, e.x, e.y, Math.cos(a) * 0.05, Math.sin(a) * 0.05, LIFE.newborn);
+      eggs.splice(eggs.indexOf(e), 1);
+      hatched++;
+    }
+  };
+
   const upload = (alive: boolean) => {
     if (!gpu) return;
     forcesAt(world, tick, forces);
@@ -476,6 +501,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       `  extra checks     ~${Math.round(n * 9 * (plantVerts() + gpu.flyers) / cells).toLocaleString()}  (${plantVerts()} plant vertices in ${plants.length} plants, ${gpu.flyers} flyers)`,
       `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
       `  thorns           ${thornKills} red dots killed on thorny branches`,
+      `  flocks           ${flyersAlive} alive, ${died} starved or eaten, ${laid} eggs laid, ${hatched} hatched, ${eggs.length} waiting`,
       `  speed cap        ${(capRate * 100).toFixed(1)}% of particle steps held to ${topSpeed} world widths/s (SHIP.dotTopSpeed)`,
       `  plant growth     ${growth} events, ${broken} edges broken, ${released} vertices freed, ${pickups} pollen picked up, ${stolen} lost to red, ${pollinations} pollinations, ${seeds} seeds, ${ship.nectar} nectar, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
       `  edge collisions  swept segment tests against ${plants.reduce((a, p) => a + p.edges.length, 0)} edges for every particle and flyer`,
@@ -498,6 +524,18 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     if (!last || last.epoch !== c.epoch) { last = c; return; }
     tendPlants(c.touch, c.push, last.push, c.wear, last.wear, c.pollen, last.pollen, c.pollenSrc);
     thornKills = c.thorned;
+    died = c.died;
+    energy = c.energy;
+    flyersAlive = 0;
+    for (let i = 0; i < FLYER_SLOTS; i++) { if (c.energy[i] > 0) { flyersAlive++; reserved.delete(i); } }
+    for (const p of plants) {
+      for (let s2 = 0; s2 < p.ids.length; s2++) {
+        const k = p.id * PLANT.cap + s2;
+        const n = Math.max(0, c.eggs[k] - last.eggs[k]);
+        for (let q = 0; q < n; q++) { eggs.push({ x: p.xs[s2], y: p.ys[s2], at: tick }); laid++; }
+      }
+    }
+    hatchEggs();
     // Toxic branches that broke burst into poison: a blast that kills the red dots around it.
     for (const p of plants) {
       for (const q of p.poison) {
@@ -685,6 +723,14 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       }
     }
 
+    // Eggs: small pink ovals on the plants until they hatch.
+    g.fillStyle = 'rgba(255,170,220,0.9)';
+    for (const e of eggs) {
+      const [x, y] = toScreen(e.x, e.y);
+      const er = Math.max(2.5, base * world.r * 0.08);
+      g.beginPath(); g.ellipse(x + er, y - er, er, er * 1.35, 0.4, 0, Math.PI * 2); g.fill();
+    }
+
     // Nectar: golden drops on pollinated plants, collected by touching them.
     {
       const pulse = 0.8 + 0.2 * Math.sin(performance.now() / 180);
@@ -759,7 +805,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     g.textBaseline = 'middle';
     const hullW = 160;
     g.fillStyle = 'rgba(10,13,20,0.6)';
-    roundRect(g, pad - 8, pad - 8, hullW + 150, 78, 8); g.fill();
+    roundRect(g, pad - 8, pad - 8, hullW + 250, 78, 8); g.fill();
     g.fillStyle = '#cfd6e4';
     g.fillText('Cell', pad, pad + 6);
     g.fillStyle = 'rgba(255,255,255,0.12)';
@@ -785,6 +831,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     stat(pad, pad + 32, FOOD, `${ship.food} food`);
     stat(pad + 100, pad + 32, AMMO, `${Math.floor(ship.ammo)} ammo`);
     stat(pad + 200, pad + 32, HAZARD, `${ship.kills} shot`);
+    stat(pad + 290, pad + 32, FLYER, `${flyersAlive} flyers`);
     g.fillStyle = '#8d93a3';
     g.fillText(`${mmss(playTicks / TICKS_PER_SECOND)} · best ${loadBestCached()}`, pad, pad + 56);
 
@@ -989,7 +1036,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmTop = (v: number) => { topSpeed = v; };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBloom = () => { for (const p of plants) { for (let s = 0; s < Math.min(p.ids.length, 12); s++) p.bloom[s] = !p.freed[s]; uploadPlant(p, true); } };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBreak = (i: number, k: number) => { const p = plants[i % plants.length]; for (let e = Math.min(k, p.edges.length) - 1; e >= 0; e--) hitEdge(p, e, 1e9, tick); };
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ capped, nectar: ship.nectar, traits: ship.traits, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ energySum: energy ? energy.reduce((a, b) => a + b, 0) : 0, flyersAlive, died, laid, hatched, capped, nectar: ship.nectar, traits: ship.traits, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
   showOverlay();
   void getDevice().then((device) => {
     if (disposed) return;

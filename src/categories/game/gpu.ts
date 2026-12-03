@@ -96,11 +96,21 @@ const C_CHAIN = C_CAPPED + 1;
 /** Then red dots killed by thorns, and per plant vertex slot the plant id + 1 that the last pollen delivered there came from. */
 const C_THORN = C_CHAIN + 1 + 3 * CHAIN_RING;
 const C_POLLEN_SRC = C_THORN + 1;
-const COUNTERS = C_POLLEN_SRC + MAX_STATIC;
+/** Then per flyer its energy in ticks (0 = dead), eggs laid per plant vertex slot, and flyers starved or eaten so far. */
+const C_ENERGY = C_POLLEN_SRC + MAX_STATIC;
+const C_EGGS = C_ENERGY + MAX_FLYERS;
+const C_DIED = C_EGGS + MAX_STATIC;
+const COUNTERS = C_DIED + 1;
 /** Slots in the header: pollen picked up from blooms, and pollen loads red particles knocked off. */
 const C_PICKUP = 5;
 const C_STOLEN = 6;
 const C_DELIVERED = 7;
+
+/**
+ * Hungry flocks: flyers burn one energy point per step, refill by eating green dots, lose energy to red
+ * dots that reach them, and lay an egg at a plant once they have plenty. Energy is in steps (90 a second).
+ */
+export const LIFE = { start: [1800, 3600] as [number, number], food: 250, max: 6000, hungry: 1500, breed: 4500, egg: 2400, bite: 5, maxBite: 15, hatch: 8, newborn: 2000 };
 
 /** Flocking parameters, in units of the interaction radius r and world widths per time unit. */
 export const FLOCK = { sight: 1.2, personal: 0.4, maxSpeed: 0.075, minSpeed: 0.035, align: 3, cohere: 1.1, separate: 2, avoid: 3, flee: 4, particles: 0.25 };
@@ -147,6 +157,7 @@ struct Game {
   blasts: array<vec4f, ${MAX_BLASTS}>,   // x, y, radius (0 = none), chain generations left
   limits: vec4f,    // top particle speed (velocity units; 0 = none), mouth radius, repulsor strength, escort (1/0)
   abil: vec4f,      // camouflage (1/0), bait strength (0 = none), bait x, y
+  life: vec4f,      // flyer energy: hungry below, lays eggs above, egg cost, red bite per step
 };
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read_write> A: array<vec4f>;
@@ -300,6 +311,8 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
 
 /** Flyers: classic boids (separation, alignment, cohesion) among themselves, steering round plants and away from the ship. */
 @compute @workgroup_size(64) fn flock(@builtin(global_invocation_id) id: vec3u) {
+  // Only flyer slots: the dispatch rounds up to whole workgroups, and the slots after the flyers are plant edges.
+  if (id.x >= ${MAX_FLYERS}u) { return; }
   let j = G.info.w + id.x;
   if (j >= G.info.z) { return; }
   let me = A[P.n + j];
@@ -317,6 +330,19 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   var avoid = vec2f(0.0);
   // Pollen: picked up from a bloom, delivered to a vertex of the same species on another plant.
   let mine = TA[P.n + j];
+  // Hunger: every step costs energy; at zero the flyer dies and its slot is free for a hatchling.
+  let fi = j - G.info.w;
+  let energy = atomicLoad(&C[${C_ENERGY}u + fi]);
+  if (energy <= 1u) {
+    atomicStore(&C[${C_ENERGY}u + fi], 0u);
+    TA[P.n + j] = ${EMPTY}u;
+    atomicAdd(&C[${C_DIED}u], 1u);
+    return;
+  }
+  let hungry = f32(energy) < G.life.x;
+  var drain = 1u;
+  var seek = vec2f(0.0);
+  var nest = 0xffffffffu;
   let carrying = ((mine >> 24u) & 15u) != 0u;
   let brush = personal * 0.6;
   var pickup = 0u;
@@ -341,6 +367,8 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
           let thorny = (info & ${THORN_BIT}u) != 0u;
           if (dist < personal * select(1.5, 3.0, thorny)) { avoid -= d / (dist * dist) * personal * select(1.0, 2.0, thorny); }
           if ((info & ${GLOW_BIT}u) != 0u && (info & ${BLOOM_BIT}u) != 0u) { lure += d / dist; }
+          // Well fed: lay an egg on the plant.
+          if (f32(energy) > G.life.y && dist < brush * 2.0) { nest = (info >> 8u) & 0xffffu; }
           if (dist < brush && ((info >> 28u) & 3u) != 0u) {
             let slot = (info >> 8u) & 0xffffu;
             let plant = slot / ${PLANT_CAP}u;
@@ -362,10 +390,29 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
         let dist = length(d);
         if (dist > 0.0 && dist < P.r) { pf += d / dist * curve(dist / P.r, M[${FLYER}u * P.k + TB[s]]); }
         if (carrying && TB[s] == ${HAZARD}u && dist < brush * 0.6) { deliver = 0xfffffffeu; }
+        // Red dots that reach a flyer feed on it; hungry flyers go after green.
+        if (TB[s] == ${HAZARD}u && dist > 0.0) {
+          if (dist < brush) { drain += u32(G.life.w); }
+          if (dist < personal) { avoid -= d / (dist * dist) * personal * 0.5; }
+        }
+        if (hungry && TB[s] == ${FOOD}u && dist > 0.0) { seek += d / dist; }
       }
     }
   }
-  var acc = sep * G.flock[1].z + avoid * G.flock[1].w + pf * G.flock[2].y + lure * 0.6;
+  drain = min(drain, 1u + ${LIFE.maxBite}u);
+  if (drain >= energy) {
+    atomicStore(&C[${C_ENERGY}u + fi], 0u);
+    TA[P.n + j] = ${EMPTY}u;
+    atomicAdd(&C[${C_DIED}u], 1u);
+    return;
+  }
+  // Full flyers can't store more than LIFE.max.
+  if (energy > ${LIFE.max}u) { atomicStore(&C[${C_ENERGY}u + fi], ${LIFE.max}u - drain); } else { atomicSub(&C[${C_ENERGY}u + fi], drain); }
+  if (nest != 0xffffffffu) {
+    atomicSub(&C[${C_ENERGY}u + fi], u32(G.life.z));
+    atomicAdd(&C[${C_EGGS}u + nest], 1u);
+  }
+  var acc = sep * G.flock[1].z + avoid * G.flock[1].w + pf * G.flock[2].y + lure * 0.6 + seek * 0.8;
   if (mates > 0.0) {
     acc += (avgV / mates - me.zw) * G.flock[1].x / P.r * 0.02;
     acc += (centre / mates) * G.flock[1].y / P.r * 0.5;
@@ -409,6 +456,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   if (g < 3) { lo = 0; hi = g - 1; }
   var f = vec2f(0.0);
   let touch = P.r * 0.5;
+  var munched = false;
   for (var ox = lo; ox <= hi; ox++) {
     for (var oy = lo; oy <= hi; oy++) {
       let c = cellRange(c0, ox, oy);
@@ -434,6 +482,15 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
           if (ti == ${HAZARD}u && (info & ${FLYER_BIT}u) == 0u && (info & ${GLOW_BIT}u) != 0u && (info & ${BLOOM_BIT}u) != 0u) { a += 0.6; }
           let fe = d / dist * curve(dist / P.r, a);
           f += fe;
+          // A flyer that touches a green dot eats it (the dot respawns elsewhere).
+          // (Only a living flyer: one that died earlier this step is still in the sorted copy.)
+          if ((info & ${FLYER_BIT}u) != 0u && ti == ${FOOD}u && dist < touch * 0.35 && !munched) {
+            let slotE = ${C_ENERGY}u + ((info >> 8u) & 0xffffu) - ${MAX_STATIC}u;
+            if (atomicLoad(&C[slotE]) > 0u) {
+              munched = true;
+              atomicAdd(&C[slotE], ${LIFE.food}u);
+            }
+          }
           if ((info & ${FLYER_BIT}u) == 0u) {
             let slot = (info >> 8u) & 0xffffu;
             if (dist < touch && ((info >> 5u) & 7u) == ti) { atomicAdd(&C[${C_TOUCH}u + slot], 1u); }
@@ -493,7 +550,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   }
 
   // The ship: a strong, long-range pull or push that the seasons change, with no repulsive core.
-  var eaten = false;
+  var eaten = munched;
   if (G.misc.w > 0.5) {
     let d = wrapd(G.ship.xy - pi.xy);
     let dist = length(d);
@@ -608,7 +665,7 @@ export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
 /** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
-export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; thorned: number; pollenSrc: Uint32Array; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; energy: Uint32Array; eggs: Uint32Array; died: number; thorned: number; pollenSrc: Uint32Array; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -668,7 +725,7 @@ export class GameGpu {
     this.starts = device.createBuffer({ size: 2 * (MAX_CELLS + 1) * 4, usage: S });
     this.matrix = device.createBuffer({ size: K_ALL * K_ALL * 4, usage: S });
     this.params = device.createBuffer({ size: 48, usage: U });
-    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 2), usage: U });
+    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 3), usage: U });
     this.counters = device.createBuffer({ size: COUNTERS * 4, usage: S });
     this.staging = device.createBuffer({ size: COUNTERS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.viewBuf = device.createBuffer({ size: VIEW_BYTES, usage: U });
@@ -756,7 +813,7 @@ export class GameGpu {
   }
 
   /** Places the flyers (once per map); after this only the flocking kernel moves them. */
-  setFlyers(xs: number[], ys: number[], vxs: number[], vys: number[]): void {
+  setFlyers(xs: number[], ys: number[], vxs: number[], vys: number[], energies?: number[]): void {
     const m = Math.min(MAX_FLYERS, xs.length);
     const a = new Float32Array(m * 4), t = new Uint32Array(m);
     for (let i = 0; i < m; i++) { a.set([xs[i], ys[i], vxs[i], vys[i]], i * 4); t[i] = packExtra(FLYER, true, 0, MAX_STATIC + i); }
@@ -764,6 +821,16 @@ export class GameGpu {
     this.device.queue.writeBuffer(this.TA, (this.n + MAX_STATIC) * 4, t);
     this.flyers = m;
     this.extras = MAX_EXTRA;
+    const e = new Uint32Array(MAX_FLYERS);
+    for (let i = 0; i < m; i++) e[i] = energies?.[i] ?? LIFE.start[0];
+    this.device.queue.writeBuffer(this.counters, C_ENERGY * 4, e);
+  }
+
+  /** Brings a flyer slot to life (a hatchling) at (x, y). */
+  setFlyer(slot: number, x: number, y: number, vx: number, vy: number, energy: number): void {
+    this.device.queue.writeBuffer(this.A, (this.n + MAX_STATIC + slot) * 16, new Float32Array([x, y, vx, vy]));
+    this.device.queue.writeBuffer(this.TA, (this.n + MAX_STATIC + slot) * 4, new Uint32Array([packExtra(FLYER, true, 0, MAX_STATIC + slot)]));
+    this.device.queue.writeBuffer(this.counters, (C_ENERGY + slot) * 4, new Uint32Array([energy]));
   }
 
   /** Per-frame inputs: the current matrix and ship reactions, the ship and the bullets. */
@@ -771,7 +838,7 @@ export class GameGpu {
     const m = new Float32Array(K_ALL * K_ALL);
     m.set(matrix.slice(0, K_ALL * K_ALL));
     this.device.queue.writeBuffer(this.matrix, 0, m);
-    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 2));
+    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 3));
     const f = new Float32Array(buf), u = new Uint32Array(buf);
     f.set([sx, sy, SHIP.reach * w.r, SHIP.radius, SHIP.pull, SHIP.bulletRadius, exclusion, alive ? 1 : 0]);
     u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length); u[10] = this.extras; u[11] = MAX_STATIC;
@@ -786,6 +853,7 @@ export class GameGpu {
     const l0 = b0 + MAX_BLASTS * 4;
     f.set([topSpeed > 0 ? topSpeed / (DT * TICKS_PER_SECOND) : 0, cell.mouth, cell.repulsor, cell.escort ? 1 : 0], l0);
     f.set([cell.camo ? 1 : 0, cell.bait ? SHIP.baitPull : 0, cell.bait?.x ?? 0, cell.bait?.y ?? 0], l0 + 4);
+    f.set([LIFE.hungry, LIFE.breed, LIFE.egg, LIFE.bite], l0 + 8);
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
 
@@ -859,7 +927,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], thorned: c[C_THORN], pollenSrc: c.subarray(C_POLLEN_SRC, C_POLLEN_SRC + MAX_STATIC), chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], energy: c.subarray(C_ENERGY, C_ENERGY + MAX_FLYERS), eggs: c.subarray(C_EGGS, C_EGGS + MAX_STATIC), died: c[C_DIED], thorned: c[C_THORN], pollenSrc: c.subarray(C_POLLEN_SRC, C_POLLEN_SRC + MAX_STATIC), chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
     } catch {
       return null;
     } finally {
