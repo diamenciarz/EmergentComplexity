@@ -63,8 +63,12 @@ export const FLYER_BIT = 16;
  * 28–29 species + 1 (of a plant vertex, or of a flyer's pollen), 30 bloom.
  */
 export const BLOOM_BIT = 1 << 30;
-export const packExtra = (colour: number, flyer: boolean, feed: number, index: number, species = -1, bloom = false) =>
-  ((colour & 15) | (flyer ? FLYER_BIT : 0) | ((feed & 7) << 5) | ((index & 0xffff) << 8) | (((species + 1) & 3) << 28) | (bloom ? BLOOM_BIT : 0)) >>> 0;
+/** Plant vertices and edges of a thorny plant (bit 24; a flyer uses bits 24–27 for its pollen instead). */
+export const THORN_BIT = 1 << 24;
+/** Plant vertices of a plant with glowing blooms. */
+export const GLOW_BIT = 0x80000000;
+export const packExtra = (colour: number, flyer: boolean, feed: number, index: number, species = -1, bloom = false, thorn = false, glow = false) =>
+  (((colour & 15) | (flyer ? FLYER_BIT : 0) | ((feed & 7) << 5) | ((index & 0xffff) << 8) | (((species + 1) & 3) << 28) | (bloom ? BLOOM_BIT : 0) | (thorn ? THORN_BIT : 0)) >>> 0) + (glow ? GLOW_BIT : 0);
 
 /**
  * counters: [bites, food, ammo, kills, tick, pollen picked up, pollen lost to red, pollen delivered, per bullet slot the uid of the last bullet in that
@@ -89,7 +93,10 @@ const C_BLAST = C_POLLEN + MAX_STATIC;
 const C_CAPPED = C_BLAST + 2 * MAX_BULLETS;
 /** Then the number of chain kills so far, and the ring of their spots. */
 const C_CHAIN = C_CAPPED + 1;
-const COUNTERS = C_CHAIN + 1 + 3 * CHAIN_RING;
+/** Then red dots killed by thorns, and per plant vertex slot the plant id + 1 that the last pollen delivered there came from. */
+const C_THORN = C_CHAIN + 1 + 3 * CHAIN_RING;
+const C_POLLEN_SRC = C_THORN + 1;
+const COUNTERS = C_POLLEN_SRC + MAX_STATIC;
 /** Slots in the header: pollen picked up from blooms, and pollen loads red particles knocked off. */
 const C_PICKUP = 5;
 const C_STOLEN = 6;
@@ -237,7 +244,10 @@ fn cellRange(c0: vec2i, ox: i32, oy: i32) -> u32 {
  * rho on the side it came from, and the velocity loses its component into the edge, so nothing tunnels
  * through however large its step. With wear, each contact counts towards breaking the edge.
  */
+var<private> thorned: bool;
+
 fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f {
+  thorned = false;
   var d = stepIn;
   var v = vIn;
   let c0 = vec2i(cellXY(x0));
@@ -279,6 +289,8 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
           if (vn * side < 0.0) { v -= nrm * vn; }
           // Wear counts real impacts only: particles resting against an edge don't erode it.
           if (wear && -vn * side > P.r * G.flock[2].w) { atomicAdd(&C[${C_EDGE}u + ((info >> 8u) & 0xffffu) - ${EDGE_BASE}u], 1u); }
+          // Thorns: a red dot that runs into a thorny branch dies on it.
+          if (wear && (info & ${THORN_BIT}u) != 0u) { thorned = true; }
         }
       }
     }
@@ -308,6 +320,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   let carrying = ((mine >> 24u) & 15u) != 0u;
   let brush = personal * 0.6;
   var pickup = 0u;
+  var lure = vec2f(0.0);
   var deliver = 0xffffffffu;
   for (var ox = lo; ox <= hi; ox++) {
     for (var oy = lo; oy <= hi; oy++) {
@@ -324,7 +337,10 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
           avgV += o.zw; centre += d; mates += 1.0;
           if (dist < personal) { sep -= d / (dist * dist) * personal; }
         } else {
-          if (dist < personal * 1.5) { avoid -= d / (dist * dist) * personal; }
+          // Thorny plants are given a wider berth; glowing blooms draw flyers in.
+          let thorny = (info & ${THORN_BIT}u) != 0u;
+          if (dist < personal * select(1.5, 3.0, thorny)) { avoid -= d / (dist * dist) * personal * select(1.0, 2.0, thorny); }
+          if ((info & ${GLOW_BIT}u) != 0u && (info & ${BLOOM_BIT}u) != 0u) { lure += d / dist; }
           if (dist < brush && ((info >> 28u) & 3u) != 0u) {
             let slot = (info >> 8u) & 0xffffu;
             let plant = slot / ${PLANT_CAP}u;
@@ -349,7 +365,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
       }
     }
   }
-  var acc = sep * G.flock[1].z + avoid * G.flock[1].w + pf * G.flock[2].y;
+  var acc = sep * G.flock[1].z + avoid * G.flock[1].w + pf * G.flock[2].y + lure * 0.6;
   if (mates > 0.0) {
     acc += (avgV / mates - me.zw) * G.flock[1].x / P.r * 0.02;
     acc += (centre / mates) * G.flock[1].y / P.r * 0.5;
@@ -368,6 +384,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
     TA[P.n + j] = keep; atomicAdd(&C[${C_STOLEN}u], 1u);
   } else if (deliver != 0xffffffffu) {
     TA[P.n + j] = keep; atomicAdd(&C[${C_POLLEN}u + deliver], 1u); atomicAdd(&C[${C_DELIVERED}u], 1u);
+    atomicStore(&C[${C_POLLEN_SRC}u + deliver], (mine >> 24u) & 15u);
   } else if (pickup != 0u) {
     let plant = ((pickup >> 8u) & 0xffffu) / ${PLANT_CAP}u;
     TA[P.n + j] = keep | (pickup & (7u << 5u)) | ((plant + 1u) << 24u) | (pickup & (3u << 28u));
@@ -414,6 +431,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
         if (dist > 0.0 && dist < P.r) {
           var a = M[row + (info & 15u)];
           if ((info & ${FLYER_BIT}u) != 0u && ((info >> 24u) & 15u) != 0u) { a += pollenBias(ti); }
+          if (ti == ${HAZARD}u && (info & ${FLYER_BIT}u) == 0u && (info & ${GLOW_BIT}u) != 0u && (info & ${BLOOM_BIT}u) != 0u) { a += 0.6; }
           let fe = d / dist * curve(dist / P.r, a);
           f += fe;
           if ((info & ${FLYER_BIT}u) == 0u) {
@@ -524,6 +542,12 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
     let sp = length(v0);
     if (G.limits.x > 0.0 && sp > G.limits.x) { v0 = v0 * (G.limits.x / sp); atomicAdd(&C[${C_CAPPED}u], 1u); }
     let cr = collide(pi.xy, v0 * P.dt, v0, P.r * G.flock[2].z, ti == ${HAZARD}u);
+    if (thorned) {
+      atomicAdd(&C[${C_THORN}u], 1u);
+      A[i] = vec4f(respawn(i), 0.0, 0.0);
+      TA[i] = ti;
+      return;
+    }
     let v = cr.zw;
     var x = pi.xy + cr.xy;
     x = x - floor(x);
@@ -584,7 +608,7 @@ export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
 /** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
-export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; thorned: number; pollenSrc: Uint32Array; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -835,7 +859,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], thorned: c[C_THORN], pollenSrc: c.subarray(C_POLLEN_SRC, C_POLLEN_SRC + MAX_STATIC), chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
     } catch {
       return null;
     } finally {

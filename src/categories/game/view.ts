@@ -7,6 +7,7 @@ import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
 import { css, DT, initParticles, PALETTE } from '../particles/model';
 import { Blast, CellEffects, CHAIN_RING, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
+import { GENE_LABELS, TRAITS } from './dna';
 import { closeBlooms, collectNectar, damagePlants, edgeEnds, feedPlants, hitEdge, isDead, makeFlyers, makePlants, Plant, PLANT, plantBounds, pollinate, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
 import {
   AMMO, applyContacts, Bullet, ControlMode, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
@@ -75,7 +76,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let topSpeed: number = SHIP.dotTopSpeed;
   // Bullet blasts: active ones go to the GPU for a few frames; booms are their rings on screen.
   let blasts: (Blast & { frames: number })[] = [];
-  let booms: { x: number; y: number; r: number; t: number }[] = [];
+  let booms: { x: number; y: number; r: number; t: number; poison?: boolean }[] = [];
+  let thornKills = 0, lastScratch = 0;
   let bought = { i: -1, t: 0 };
   let impacts = 0;
   let bounds: { x: number; y: number; r: number }[] = [];
@@ -246,7 +248,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     let info: Uint32Array<ArrayBuffer> | null = null;
     if (withInfo) {
       info = new Uint32Array(PLANT.cap).fill(15);
-      for (let s = 0; s < p.ids.length; s++) if (!p.freed[s]) info[s] = packExtra(p.colour[s], false, p.feed, base + s, p.species, p.bloom[s]);
+      for (let s = 0; s < p.ids.length; s++) if (!p.freed[s]) info[s] = packExtra(p.colour[s], false, p.feed, base + s, p.species, p.bloom[s], p.dna.thorns, p.dna.glow);
     }
     gpu.setStatics(base, p.xs, p.ys, info);
     // Edges: collision segments (centre and half-vector) in this plant's edge slots.
@@ -257,13 +259,13 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       if (sl < 0 || !ends) return;
       const mx = (ends[0] + ends[2]) / 2, my = (ends[1] + ends[3]) / 2;
       seg.set([mx - Math.floor(mx), my - Math.floor(my), (ends[2] - ends[0]) / 2, (ends[3] - ends[1]) / 2], sl * 4);
-      einfo[sl] = packExtra(EDGE, false, 0, EDGE_BASE + p.id * cap + sl);
+      einfo[sl] = packExtra(EDGE, false, 0, EDGE_BASE + p.id * cap + sl, -1, false, p.dna.thorns);
     });
     gpu.setEdges(p.id * cap, seg, einfo);
   };
   /** Plants: feed them with the contact counts, let new growth settle, and keep the GPU copy current. */
   const pdx = new Float64Array(PLANT.cap), pdy = new Float64Array(PLANT.cap);
-  const tendPlants = (touch: Uint32Array | null, push: Int32Array | null, prevPush: Int32Array | null, wear: Uint32Array | null, prevWear: Uint32Array | null, pollen: Uint32Array | null = null, prevPollen: Uint32Array | null = null) => {
+  const tendPlants = (touch: Uint32Array | null, push: Int32Array | null, prevPush: Int32Array | null, wear: Uint32Array | null, prevWear: Uint32Array | null, pollen: Uint32Array | null = null, prevPollen: Uint32Array | null = null, pollenSrc: Uint32Array | null = null) => {
     const grown = new Set<Plant>();
     const moved = new Set<Plant>();
     const calm = danger(world, tick) < PLANT.calm;
@@ -276,7 +278,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
           if (pollen[k] === prevPollen[k]) continue;
           const dead = plants.find(isDead);
           const seedId = plants.length < PLANT.maxPlants ? plants.length : dead ? dead.id : null;
-          const seed = pollinate(p, s, tick, world.r, seedId);
+          const src = pollenSrc ? pollenSrc[k] : 0;
+          const mate = src > 0 ? plants[src - 1] ?? null : null;
+          const seed = pollinate(p, s, tick, world.r, seedId, mate && !isDead(mate) ? mate : null);
           pollinations++;
           grown.add(p);
           if (seed) {
@@ -330,7 +334,15 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     const wd = (d: number) => d - Math.round(d);
     const dx = wd(ship.x - x0), dy = wd(ship.y - y0);
     const pos = { x: x0, y: y0, vx: ship.vx, vy: ship.vy };
-    const sw = sweepEdges(plants, bounds, pos, dx, dy, SHIP.radius);
+    // Hollow plants let the cell slip through; thorny ones scratch it.
+    const solid = plants.map((p, i) => (p.dna.hollow ? { x: 0, y: 0, r: -1 } : bounds[i]));
+    const sw = sweepEdges(plants, solid, pos, dx, dy, SHIP.radius);
+    if (sw.hits.some((h) => h.plant.dna.thorns) && phase === 'playing' && tick - lastScratch > PLANT.thornPause * TICKS_PER_SECOND && ship.shield <= 0) {
+      lastScratch = tick;
+      const dmg = PLANT.thornScratch, absorbed = Math.min(ship.armour, dmg);
+      ship.armour -= absorbed; ship.hull -= dmg - absorbed;
+      flash = 0.5;
+    }
     if (sw.hits.length) {
       ship.x = (x0 + sw.dx) - Math.floor(x0 + sw.dx); ship.y = (y0 + sw.dy) - Math.floor(y0 + sw.dy);
       ship.vx = pos.vx; ship.vy = pos.vy;
@@ -463,6 +475,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       `  pair checks      ${Math.round(pairChecks).toLocaleString()}  (${(pairChecks / n).toFixed(0)} per particle, ~${inReach.toFixed(0)} in reach)`,
       `  extra checks     ~${Math.round(n * 9 * (plantVerts() + gpu.flyers) / cells).toLocaleString()}  (${plantVerts()} plant vertices in ${plants.length} plants, ${gpu.flyers} flyers)`,
       `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
+      `  thorns           ${thornKills} red dots killed on thorny branches`,
       `  speed cap        ${(capRate * 100).toFixed(1)}% of particle steps held to ${topSpeed} world widths/s (SHIP.dotTopSpeed)`,
       `  plant growth     ${growth} events, ${broken} edges broken, ${released} vertices freed, ${pickups} pollen picked up, ${stolen} lost to red, ${pollinations} pollinations, ${seeds} seeds, ${ship.nectar} nectar, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
       `  edge collisions  swept segment tests against ${plants.reduce((a, p) => a + p.edges.length, 0)} edges for every particle and flyer`,
@@ -483,7 +496,16 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     // Ignore reads from before the last map load: their totals belong to the old world.
     if (!c || !gpu || c.epoch !== gpu.counterEpoch) return;
     if (!last || last.epoch !== c.epoch) { last = c; return; }
-    tendPlants(c.touch, c.push, last.push, c.wear, last.wear, c.pollen, last.pollen);
+    tendPlants(c.touch, c.push, last.push, c.wear, last.wear, c.pollen, last.pollen, c.pollenSrc);
+    thornKills = c.thorned;
+    // Toxic branches that broke burst into poison: a blast that kills the red dots around it.
+    for (const p of plants) {
+      for (const q of p.poison) {
+        blasts.push({ x: q.x, y: q.y, radius: PLANT.poisonRadius, chain: 0, frames: 3 });
+        booms.push({ x: q.x, y: q.y, r: PLANT.poisonRadius, t: performance.now(), poison: true });
+      }
+      p.poison = [];
+    }
     pickups += Math.max(0, c.pickups - last.pickups);
     const dt = c.tick - last.tick;
     if (dt > 0) capRate = ease(capRate, (c.capped - last.capped) / (dt * world.n));
@@ -604,18 +626,38 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       const [rx, ry] = toScreen(p.rootX, p.rootY);
       if (rx < -W || rx > 2 * W || ry < -H || ry > 2 * H) continue;
       // Edges are walls now: drawn solid, shading from cyan to red as they wear down.
-      const shades = ['rgba(70,224,224,0.7)', 'rgba(250,180,80,0.8)', 'rgba(255,84,84,0.9)'];
+      // Toxic plants are tinted violet; hollow stems are dashed; thorny branches get spikes below.
+      const shades = p.dna.toxic ? ['rgba(170,120,255,0.75)', 'rgba(250,180,80,0.8)', 'rgba(255,84,84,0.9)'] : ['rgba(70,224,224,0.7)', 'rgba(250,180,80,0.8)', 'rgba(255,84,84,0.9)'];
+      g.setLineDash(p.dna.hollow ? [base * world.r * 0.12, base * world.r * 0.08] : []);
       for (let shade = 0; shade < 3; shade++) {
         g.strokeStyle = shades[shade];
         g.beginPath();
         p.edges.forEach((e, i) => {
-          const hp = p.ehp[i] / PLANT.edgeHp;
+          const hp = p.ehp[i] / (PLANT.edgeHp * p.gx.edgeHp);
           if ((hp > 0.6 ? 0 : hp > 0.3 ? 1 : 2) !== shade) return;
           const a = p.slot.get(e[0])!, b = p.slot.get(e[e.length - 1])!;
           const [x1, y1] = toScreen(p.xs[a], p.ys[a]);
           const x2 = x1 + (p.xs[b] - p.xs[a] - Math.round(p.xs[b] - p.xs[a])) * base;
           const y2 = y1 + (p.ys[b] - p.ys[a] - Math.round(p.ys[b] - p.ys[a])) * base;
           g.moveTo(x1, y1); g.lineTo(x2, y2);
+        });
+        g.stroke();
+      }
+      g.setLineDash([]);
+      if (p.dna.thorns) {
+        // Little spikes at the middle of each branch, on both sides.
+        g.strokeStyle = 'rgba(220,240,240,0.8)';
+        g.beginPath();
+        const spike = Math.max(3, base * world.r * 0.12);
+        p.edges.forEach((e) => {
+          const a = p.slot.get(e[0])!, b = p.slot.get(e[e.length - 1])!;
+          const [x1, y1] = toScreen(p.xs[a], p.ys[a]);
+          const ex = (p.xs[b] - p.xs[a] - Math.round(p.xs[b] - p.xs[a])) * base, ey = (p.ys[b] - p.ys[a] - Math.round(p.ys[b] - p.ys[a])) * base;
+          const len = Math.hypot(ex, ey) || 1, nx = -ey / len, ny = ex / len;
+          for (const t of [0.33, 0.66]) {
+            const mx = x1 + ex * t, my = y1 + ey * t;
+            g.moveTo(mx - nx * spike, my - ny * spike); g.lineTo(mx + nx * spike, my + ny * spike);
+          }
         });
         g.stroke();
       }
@@ -673,7 +715,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       for (const b of booms) {
         const k = (now - b.t) / 400;
         const [x, y] = toScreen(b.x, b.y);
-        g.strokeStyle = `rgba(255,214,90,${0.8 * (1 - k)})`;
+        g.strokeStyle = b.poison ? `rgba(190,110,255,${0.8 * (1 - k)})` : `rgba(255,214,90,${0.8 * (1 - k)})`;
         g.lineWidth = 2;
         g.beginPath(); g.arc(x, y, b.r * base * (0.4 + 0.6 * k), 0, Math.PI * 2); g.stroke();
       }
@@ -748,6 +790,50 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
 
     drawSeason(g, W, pad);
     drawUpgrades(g, H, pad);
+    drawPlantCard(g, W, H, pad);
+  };
+
+  /** Bottom-right: the DNA of the plant the cell is in or next to, so breeding is something you can see. */
+  const drawPlantCard = (g: CanvasRenderingContext2D, W: number, H: number, pad: number) => {
+    const wd = (d: number) => d - Math.round(d);
+    let best: Plant | null = null, bestD = Infinity;
+    plants.forEach((p, i) => {
+      if (isDead(p)) return;
+      const b = bounds[i] ?? plantBounds(p);
+      const d = Math.hypot(wd(ship.x - b.x), wd(ship.y - b.y)) - b.r;
+      if (d < 0.02 && d < bestD) { best = p; bestD = d; }
+    });
+    const p = best as Plant | null;
+    if (!p) return;
+    const w = 250, rowH = 17;
+    const traits = TRAITS.filter((t) => p.dna[t]);
+    const h = 44 + GENE_LABELS.length * rowH + (traits.length ? 20 : 0);
+    const x0 = W - pad - w + 8, y0 = H - pad - h + 8;
+    g.fillStyle = 'rgba(10,13,20,0.7)';
+    roundRect(g, x0, y0, w, h, 8); g.fill();
+    g.font = '600 13px Inter, system-ui, sans-serif';
+    g.fillStyle = css(p.feed);
+    g.beginPath(); g.arc(x0 + 14, y0 + 16, 5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#e8ecf4';
+    g.fillText(`Plant ${p.id + 1} · ${p.ruleName.split(' (')[0]}`, x0 + 26, y0 + 16);
+    g.font = '11px Inter, system-ui, sans-serif';
+    g.fillStyle = '#8d93a3';
+    g.fillText(`${p.pollinations} pollinations · ${p.ids.length - p.freed.filter(Boolean).length} vertices`, x0 + 26, y0 + 32);
+    GENE_LABELS.forEach(([key, lo, hi], i) => {
+      const y = y0 + 50 + i * rowH;
+      const v = p.dna[key] as number;
+      g.fillStyle = '#aab1c0';
+      g.textAlign = 'right'; g.fillText(lo, x0 + 76, y);
+      g.textAlign = 'left'; g.fillText(hi, x0 + 176, y);
+      g.fillStyle = 'rgba(255,255,255,0.15)';
+      g.fillRect(x0 + 82, y - 1, 88, 2);
+      g.fillStyle = '#e8ecf4';
+      g.beginPath(); g.arc(x0 + 82 + 88 * v, y, 3.5, 0, Math.PI * 2); g.fill();
+    });
+    if (traits.length) {
+      g.fillStyle = '#fde68a';
+      g.fillText(traits.join(' · '), x0 + 14, y0 + 50 + GENE_LABELS.length * rowH + 4);
+    }
   };
 
   /** Bottom-left: nectar, what it can evolve, and the abilities' cooldowns. */
