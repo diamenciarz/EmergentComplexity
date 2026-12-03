@@ -11,6 +11,12 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.28.0 · 2026-12-03 · Learning map
+- New **Learning map** (in the side bar): everything a five-year Computer Science degree covers, split into 335 lesson-sized topics across 17 areas, each with its key concepts and prerequisites.
+- Every area has its own colour-coded dependency graph: green for what you know, orange for what you are ready to learn next, grey for what is still locked. Hover a topic to trace what it needs and what it unlocks; use Fit to view or ⤢ for full screen.
+- Mark topics as known, still to learn or skipped, from the graph or straight from the index. Every subject and topic in the index now counts how much of it you know.
+- New index sections for operating systems, networks, databases, distributed systems, compilers, security, graphics, number theory, and numerical and iterative methods (power iteration, the QR algorithm, Krylov methods, conjugate gradient, multigrid and more).
+
 ## 0.27.0 · 2026-12-03 · Stutorials
 - The app is now called Stutorials: explanations you can play with, across many subjects, not only simple programs.
 - New index: seven subjects (Complex systems, AI and machine learning, Mathematics, Physics, Computer science, Computer hardware, Games), each with topics and sub-topics a few levels deep. Every subject and topic has its own page with its lessons and simulations side by side.

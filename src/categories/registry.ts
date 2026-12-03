@@ -13,6 +13,7 @@ import { mountMultiwayExplorer, mountMultiwayGallery } from './multiway/view';
 import { mountLodExplorer } from './lod/view';
 import { mountCcdExplorer } from './ccd/view';
 import { mountLifeExplorer, mountLifeGallery } from './life/view';
+import { CURRICULUM } from '../curriculum/data';
 import { mountFlockExplorer, mountFlockGallery } from './boids/view';
 
 export interface Category {
@@ -40,6 +41,8 @@ export interface CategoryGroup {
   icon?: string;
   /** Learn topic ids explained at this level of the tree. */
   lessons?: string[];
+  /** Curriculum topics placed here (filled in from src/curriculum/data.ts). */
+  topics?: string[];
   children: (CategoryGroup | string)[];
 }
 
@@ -190,7 +193,6 @@ export const CATEGORIES: Category[] = [
     mount: (root, route) => mountCcdExplorer(root, route.query),
   },
   { id: 'spatial-hash', name: 'Spatial hashing and grids', blurb: 'Finding nearby things fast: drop objects into grid cells so each one only checks its neighbourhood. The trick behind Particle Life on the GPU.', status: 'planned' },
-  { id: 'bvh', name: 'Bounding volume hierarchies', blurb: 'Boxes inside boxes: the tree that makes ray tracing and collision queries fast.', status: 'planned' },
   { id: 'marching-squares', name: 'Marching squares', blurb: 'Turning a grid of numbers into smooth outlines, the 2D cousin of marching cubes.', status: 'planned' },
   { id: 'pathfinding', name: 'Pathfinding (A*)', blurb: 'How game characters find their way: searching a graph with a guess of the distance left.', status: 'planned' },
   { id: 'gradient-descent', name: 'Gradient descent', blurb: 'Rolling downhill on a loss landscape: learning rates, momentum and Adam, and why training gets stuck or explodes.', status: 'planned' },
@@ -201,16 +203,11 @@ export const CATEGORIES: Category[] = [
   { id: 'linear-maps', name: 'Matrices as transformations', blurb: 'Every matrix stretches, rotates or squashes space; drag the basis vectors and watch.', status: 'planned' },
   { id: 'eigenvectors', name: 'Eigenvectors and PCA', blurb: 'The directions a matrix only stretches, and how they find the main axes of a cloud of data.', status: 'planned' },
   { id: 'bayes', name: 'Bayes’ rule', blurb: 'Updating beliefs with evidence, drawn as areas so the arithmetic becomes obvious.', status: 'planned' },
-  { id: 'information', name: 'Entropy and information', blurb: 'Measuring surprise in bits: entropy, cross-entropy and KL divergence, the losses behind classifiers.', status: 'planned' },
   { id: 'fourier', name: 'Fourier transform', blurb: 'Any signal as a sum of circles spinning at different speeds, and why convolution becomes multiplication.', status: 'planned' },
   { id: 'chaos', name: 'Chaos and the logistic map', blurb: 'One line of algebra, period doubling and sensitive dependence on initial conditions.', status: 'planned' },
   { id: 'integrators', name: 'Numerical integration', blurb: 'Euler, Verlet and Runge–Kutta on an orbit: why some methods leak energy and others don’t.', status: 'planned' },
   { id: 'ising', name: 'Ising model and phase transitions', blurb: 'Tiny magnets that align with their neighbours, and the critical temperature where order suddenly appears.', status: 'planned' },
   { id: 'waves', name: 'The wave equation', blurb: 'Ripples, interference and standing waves on a grid you can poke.', status: 'planned' },
-  { id: 'logic-gates', name: 'From logic gates to an adder', blurb: 'Wire up AND, OR and NOT and watch binary addition fall out.', status: 'planned' },
-  { id: 'cpu-pipeline', name: 'How a CPU runs code', blurb: 'Fetch, decode, execute: pipelines, hazards and branch prediction, one instruction at a time.', status: 'planned' },
-  { id: 'caches', name: 'Caches and the memory hierarchy', blurb: 'Why reading memory in order is many times faster than jumping around.', status: 'planned' },
-  { id: 'gpu-parallelism', name: 'How GPUs run thousands of threads', blurb: 'Warps, workgroups and memory coalescing, using the WebGPU kernels inside this app as examples.', status: 'planned' },
   {
     id: 'boids',
     name: 'Flocking (boids)',
@@ -346,17 +343,21 @@ export const TREE: CategoryGroup[] = [
     children: [
       { id: 'ai-learning', name: 'How networks learn', blurb: 'Loss landscapes, gradients and the backpropagation that computes them.', children: ['gradient-descent', 'backprop'] },
       { id: 'ai-architectures', name: 'Architectures', blurb: 'The building blocks of modern models.', children: ['attention', 'diffusion'] },
-      { id: 'ai-agents', name: 'Agents', blurb: 'Learning to act from trial, error and reward.', children: ['reinforcement-learning'] },
+      { id: 'ai-agents', name: 'Agents', blurb: 'Search, games, and learning to act from trial, error and reward.', children: ['reinforcement-learning'] },
     ],
   },
   {
     id: 'math',
     icon: '∑',
     name: 'Mathematics',
-    blurb: 'The ideas everything else is built on, made visual: transformations you can drag, distributions you can sample, signals you can take apart.',
+    blurb: 'The ideas everything else is built on, made visual: transformations you can drag, distributions you can sample, signals you can take apart, and the numerical methods that compute them.',
     children: [
+      { id: 'math-discrete', name: 'Discrete mathematics', blurb: 'Sets, logic, proofs, counting and graphs.', children: [] },
+      { id: 'math-number', name: 'Number theory and algebra', blurb: 'Modular arithmetic, primes, groups and finite fields: the maths of cryptography and error-correcting codes.', children: [] },
       { id: 'math-linear', name: 'Linear algebra', blurb: 'Vectors, matrices and what they do to space.', children: ['linear-maps', 'eigenvectors'] },
-      { id: 'math-probability', name: 'Probability and information', blurb: 'Reasoning with uncertainty, and measuring surprise.', children: ['bayes', 'information'] },
+      { id: 'math-calculus', name: 'Calculus', blurb: 'Change, slopes and areas.', children: [] },
+      { id: 'math-probability', name: 'Probability and information', blurb: 'Reasoning with uncertainty, measuring surprise, and sending messages through noise.', children: ['bayes'] },
+      { id: 'math-numerical', name: 'Numerical and iterative methods', blurb: 'Floating point, and the iterative methods that approximate what exact methods cannot afford: eigenvalues of huge matrices, sparse linear systems, roots and optima.', children: [] },
       { id: 'math-signals', name: 'Signals', blurb: 'Breaking any shape into waves.', children: ['fourier'] },
       { id: 'math-dynamics', name: 'Dynamics and chaos', blurb: 'Simple equations with unpredictable futures.', children: ['chaos'] },
     ],
@@ -376,25 +377,135 @@ export const TREE: CategoryGroup[] = [
     id: 'cs',
     icon: '⌘',
     name: 'Computer science',
-    blurb: 'What computation is, and the clever algorithms behind games, graphics and physics engines, taken apart step by step.',
+    blurb: 'Everything a five-year Computer Science degree covers, from algorithms and the limits of computation to operating systems, networks, compilers, security and graphics.',
     children: [
       {
-        id: 'machines',
-        name: 'Models of computation',
-        blurb: 'Programs with an explicit head or registers, closest to ordinary computers, and the limits of what any computer can do.',
-        lessons: ['turing', 'machine-behaviour', 'register'],
-        children: ['turing', 'register'],
+        id: 'cs-programming',
+        name: 'Programming paradigms and concurrency',
+        blurb: 'The models under the code: functional programming, and concurrency from data races to lock-free algorithms.',
+        children: [
+          { id: 'prog-basics', name: 'Programming basics', blurb: 'Imperative and object-oriented programming, memory and types.', children: [] },
+          { id: 'prog-functional', name: 'Functional programming', blurb: 'Programming with values and functions instead of changing state.', children: [] },
+          { id: 'prog-concurrency', name: 'Concurrency', blurb: 'Many things at once on shared memory, and how to get it right.', children: [] },
+        ],
       },
       {
         id: 'algorithms',
-        name: 'Algorithms',
-        blurb: 'Clever techniques from games and graphics, taken apart so you can watch every step and break them on purpose.',
+        name: 'Algorithms and data structures',
+        blurb: 'The core of computer science, taken apart so you can watch every step.',
         children: [
-          { id: 'alg-graphics', name: 'Graphics', blurb: 'Drawing huge worlds fast.', lessons: ['cluster-lod'], children: ['cluster-lod', 'marching-squares'] },
-          { id: 'alg-physics', name: 'Physics and collision', blurb: 'Making things touch, bounce and not fall through each other.', lessons: ['ccd'], children: ['ccd', 'spatial-hash', 'bvh'] },
-          { id: 'alg-search', name: 'Search', blurb: 'Finding the way.', children: ['pathfinding'] },
+          { id: 'alg-structures', name: 'Data structures', blurb: 'Ways to organise data so the questions you ask are fast.', children: [] },
+          { id: 'alg-design', name: 'Sorting and design paradigms', blurb: 'Divide and conquer, greedy choices and dynamic programming.', children: [] },
+          { id: 'alg-graphs', name: 'Graph algorithms', blurb: 'Traversal, shortest paths, spanning trees, flows and geometry.', children: ['pathfinding'] },
+          { id: 'alg-strings', name: 'String algorithms', blurb: 'Searching, comparing and indexing text and DNA.', children: [] },
+          { id: 'alg-random', name: 'Randomised algorithms', blurb: 'Coins that make algorithms simpler, faster and smaller.', children: [] },
+          { id: 'alg-approx', name: 'Approximation and optimisation', blurb: 'Good-enough answers to problems too hard to solve exactly.', children: [] },
+          { id: 'alg-advanced', name: 'Advanced algorithms', blurb: 'MSc topics: amortisation, online and external-memory algorithms, and more.', children: [] },
         ],
       },
+      {
+        id: 'cs-theory',
+        name: 'Theory of computation',
+        blurb: 'What can be computed at all, and what can be computed efficiently.',
+        children: [
+          {
+            id: 'machines',
+            name: 'Models of computation',
+            blurb: 'Programs with an explicit head or registers, closest to ordinary computers, and the limits of what any computer can do.',
+            lessons: ['turing', 'machine-behaviour', 'register'],
+            children: ['turing', 'register'],
+          },
+        ],
+      },
+      {
+        id: 'cs-os',
+        name: 'Operating systems',
+        blurb: 'The software that shares one machine between many programs.',
+        children: [
+          { id: 'os-processes', name: 'Processes and scheduling', blurb: 'Running many programs on a few cores.', children: [] },
+          { id: 'os-memory', name: 'Memory management', blurb: 'Giving every program its own address space.', children: [] },
+          { id: 'os-storage', name: 'Storage and I/O', blurb: 'Files, disks and devices.', children: [] },
+          { id: 'os-virtualisation', name: 'Virtualisation', blurb: 'Machines inside machines.', children: [] },
+        ],
+      },
+      {
+        id: 'cs-networks',
+        name: 'Computer networks',
+        blurb: 'The layers of the internet, and every acronym in between.',
+        children: [
+          { id: 'net-basics', name: 'Foundations', blurb: 'Layers, signals and how to measure a network.', children: [] },
+          { id: 'net-link', name: 'Link layer', blurb: 'Getting a frame to the next machine: Ethernet and Wi-Fi.', children: [] },
+          { id: 'net-internet', name: 'Network layer', blurb: 'IP addresses and routing across the internet.', children: [] },
+          { id: 'net-transport', name: 'Transport layer', blurb: 'UDP and TCP: ports, reliability and congestion.', children: [] },
+          { id: 'net-apps', name: 'Application layer', blurb: 'DNS, HTTP and the protocols apps speak.', children: [] },
+          { id: 'net-advanced', name: 'Advanced networking', blurb: 'Programmable and mobile networks.', children: [] },
+        ],
+      },
+      {
+        id: 'cs-databases',
+        name: 'Databases',
+        blurb: 'How data is stored, found, and kept correct under concurrent use and crashes.',
+        children: [
+          { id: 'db-model', name: 'Data models and SQL', blurb: 'Tables, queries and schema design.', children: [] },
+          { id: 'db-engine', name: 'Inside a database engine', blurb: 'Pages, indexes and query plans.', children: [] },
+          { id: 'db-transactions', name: 'Transactions', blurb: 'Isolation, concurrency control and recovery.', children: [] },
+          { id: 'db-beyond', name: 'Beyond relational', blurb: 'NoSQL, big data and vector search.', children: [] },
+        ],
+      },
+      {
+        id: 'cs-distributed',
+        name: 'Parallel and distributed systems',
+        blurb: 'Many processors and many machines working as one.',
+        children: [
+          { id: 'dist-parallel', name: 'Parallel computing', blurb: 'Speed-up from many cores and GPUs.', children: [] },
+          { id: 'dist-foundations', name: 'Distributed foundations', blurb: 'Failures, messages and time.', children: [] },
+          { id: 'dist-consensus', name: 'Consensus', blurb: 'Getting machines to agree.', children: [] },
+          { id: 'dist-data', name: 'Distributed data', blurb: 'Replication, consistency and partitioning.', children: [] },
+          { id: 'dist-cloud', name: 'Cloud systems', blurb: 'How services run at scale.', children: [] },
+        ],
+      },
+      {
+        id: 'cs-software',
+        name: 'Software engineering',
+        blurb: 'Architecture, testing, analysis and formal methods.',
+        children: [],
+      },
+      {
+        id: 'cs-languages',
+        name: 'Programming languages and compilers',
+        blurb: 'How source code becomes machine code, and the theory of languages.',
+        children: [
+          { id: 'lang-front', name: 'Compiler front end', blurb: 'Lexing, parsing and checking.', children: [] },
+          { id: 'lang-middle', name: 'Optimisation and code generation', blurb: 'IR, analysis and machine code.', children: [] },
+          { id: 'lang-runtime', name: 'Runtimes', blurb: 'Interpreters, JITs and garbage collectors.', children: [] },
+          { id: 'lang-theory', name: 'Language theory', blurb: 'Lambda calculus, types and semantics.', children: [] },
+        ],
+      },
+      {
+        id: 'cs-security',
+        name: 'Security and cryptography',
+        blurb: 'Ciphers from the maths up, and how real systems are attacked and defended.',
+        children: [
+          { id: 'sec-crypto', name: 'Cryptography', blurb: 'Ciphers, hashes, signatures and key exchange.', children: [] },
+          { id: 'sec-systems', name: 'Systems and web security', blurb: 'Exploits, mitigations and the attacks behind the headlines.', children: [] },
+        ],
+      },
+      {
+        id: 'cs-graphics',
+        name: 'Computer graphics and simulation',
+        blurb: 'Drawing worlds and making them move: rendering, geometry, animation and physics engines.',
+        children: [
+          { id: 'gfx-raster', name: 'Rasterisation', blurb: 'From triangles to pixels.', children: [] },
+          { id: 'gfx-shading', name: 'Shading and lighting', blurb: 'Shaders, materials and shadows.', children: [] },
+          { id: 'gfx-ray', name: 'Ray tracing', blurb: 'Following light backwards.', children: [] },
+          { id: 'gfx-geometry', name: 'Geometry', blurb: 'Meshes, curves and implicit surfaces.', children: [] },
+          { id: 'gfx-animation', name: 'Animation and physics', blurb: 'Skeletons, rigid bodies, cloth and fluids.', children: [] },
+          { id: 'alg-graphics', name: 'Graphics algorithms', blurb: 'Drawing huge worlds fast.', lessons: ['cluster-lod'], children: ['cluster-lod', 'marching-squares'] },
+          { id: 'alg-physics', name: 'Physics and collision', blurb: 'Making things touch, bounce and not fall through each other.', lessons: ['ccd'], children: ['ccd', 'spatial-hash'] },
+        ],
+      },
+      { id: 'cs-hci', name: 'HCI and visualisation', blurb: 'How people perceive and use interfaces.', children: [] },
+      { id: 'cs-society', name: 'Society and ethics', blurb: 'Law, ethics and sustainability.', children: [] },
     ],
   },
   {
@@ -403,9 +514,11 @@ export const TREE: CategoryGroup[] = [
     name: 'Computer hardware',
     blurb: 'From a single transistor to a GPU running thousands of threads: how the machine under the code really works.',
     children: [
-      { id: 'hw-logic', name: 'Digital logic', blurb: 'Switches that compute.', children: ['logic-gates'] },
-      { id: 'hw-cpu', name: 'Processors and memory', blurb: 'How a CPU keeps busy, and why memory is the bottleneck.', children: ['cpu-pipeline', 'caches'] },
-      { id: 'hw-gpu', name: 'GPUs', blurb: 'Massive parallelism, the engine of graphics and deep learning.', children: ['gpu-parallelism'] },
+      { id: 'hw-logic', name: 'Digital logic', blurb: 'Switches that compute.', children: [] },
+      { id: 'hw-cpu', name: 'Processors', blurb: 'How a CPU keeps busy.', children: [] },
+      { id: 'hw-memory', name: 'Memory and storage', blurb: 'Why memory is the bottleneck, and how caches hide it.', children: [] },
+      { id: 'hw-io', name: 'Input and output', blurb: 'Buses, interrupts and DMA.', children: [] },
+      { id: 'hw-gpu', name: 'GPUs and accelerators', blurb: 'Massive parallelism, the engine of graphics and deep learning.', children: [] },
     ],
   },
   {
@@ -417,6 +530,13 @@ export const TREE: CategoryGroup[] = [
     children: ['swarm-pilot'],
   },
 ];
+
+// Curriculum topics (src/curriculum/data.ts) go into the group their `group` names.
+for (const t of CURRICULUM) {
+  const g = allGroups().find((x) => x.id === t.group);
+  if (!g) throw new Error(`curriculum topic ${t.id}: no group ${t.group}`);
+  (g.topics ??= []).push(t.id);
+}
 
 export function category(id: string): Category | undefined {
   return CATEGORIES.find((c) => c.id === id);
@@ -474,4 +594,15 @@ export function lessonOrder(groups: CategoryGroup[] = TREE): string[] {
 /** All lessons under a group, its sub-groups included. */
 export function groupLessons(g: CategoryGroup): string[] {
   return lessonOrder([g]);
+}
+
+/** All curriculum topics under a group, its sub-groups included. */
+export function groupTopics(g: CategoryGroup): string[] {
+  return [...(g.topics ?? []), ...g.children.filter(isGroup).flatMap(groupTopics)];
+}
+
+/** The chain of groups that holds a curriculum topic. */
+export function topicTrail(topicId: string): CategoryGroup[] | null {
+  const g = allGroups().find((x) => x.topics?.includes(topicId));
+  return g ? groupTrail(g.id) : null;
 }
