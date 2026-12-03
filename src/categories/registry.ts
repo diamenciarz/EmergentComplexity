@@ -36,6 +36,10 @@ export interface CategoryGroup {
   id: string;
   name: string;
   blurb: string;
+  /** A symbol for top-level subjects. */
+  icon?: string;
+  /** Learn topic ids explained at this level of the tree. */
+  lessons?: string[];
   children: (CategoryGroup | string)[];
 }
 
@@ -189,6 +193,24 @@ export const CATEGORIES: Category[] = [
   { id: 'bvh', name: 'Bounding volume hierarchies', blurb: 'Boxes inside boxes: the tree that makes ray tracing and collision queries fast.', status: 'planned' },
   { id: 'marching-squares', name: 'Marching squares', blurb: 'Turning a grid of numbers into smooth outlines, the 2D cousin of marching cubes.', status: 'planned' },
   { id: 'pathfinding', name: 'Pathfinding (A*)', blurb: 'How game characters find their way: searching a graph with a guess of the distance left.', status: 'planned' },
+  { id: 'gradient-descent', name: 'Gradient descent', blurb: 'Rolling downhill on a loss landscape: learning rates, momentum and Adam, and why training gets stuck or explodes.', status: 'planned' },
+  { id: 'backprop', name: 'Backpropagation', blurb: 'The chain rule run backwards through a network, one node at a time, so every weight learns its share of the blame.', status: 'planned' },
+  { id: 'attention', name: 'Attention and transformers', blurb: 'Queries, keys and values: how each token decides which others to listen to.', status: 'planned' },
+  { id: 'diffusion', name: 'Diffusion models', blurb: 'Making images by learning to remove noise, one small step at a time.', status: 'planned' },
+  { id: 'reinforcement-learning', name: 'Reinforcement learning', blurb: 'An agent in a grid world learning values and policies from reward alone.', status: 'planned' },
+  { id: 'linear-maps', name: 'Matrices as transformations', blurb: 'Every matrix stretches, rotates or squashes space; drag the basis vectors and watch.', status: 'planned' },
+  { id: 'eigenvectors', name: 'Eigenvectors and PCA', blurb: 'The directions a matrix only stretches, and how they find the main axes of a cloud of data.', status: 'planned' },
+  { id: 'bayes', name: 'Bayes’ rule', blurb: 'Updating beliefs with evidence, drawn as areas so the arithmetic becomes obvious.', status: 'planned' },
+  { id: 'information', name: 'Entropy and information', blurb: 'Measuring surprise in bits: entropy, cross-entropy and KL divergence, the losses behind classifiers.', status: 'planned' },
+  { id: 'fourier', name: 'Fourier transform', blurb: 'Any signal as a sum of circles spinning at different speeds, and why convolution becomes multiplication.', status: 'planned' },
+  { id: 'chaos', name: 'Chaos and the logistic map', blurb: 'One line of algebra, period doubling and sensitive dependence on initial conditions.', status: 'planned' },
+  { id: 'integrators', name: 'Numerical integration', blurb: 'Euler, Verlet and Runge–Kutta on an orbit: why some methods leak energy and others don’t.', status: 'planned' },
+  { id: 'ising', name: 'Ising model and phase transitions', blurb: 'Tiny magnets that align with their neighbours, and the critical temperature where order suddenly appears.', status: 'planned' },
+  { id: 'waves', name: 'The wave equation', blurb: 'Ripples, interference and standing waves on a grid you can poke.', status: 'planned' },
+  { id: 'logic-gates', name: 'From logic gates to an adder', blurb: 'Wire up AND, OR and NOT and watch binary addition fall out.', status: 'planned' },
+  { id: 'cpu-pipeline', name: 'How a CPU runs code', blurb: 'Fetch, decode, execute: pipelines, hazards and branch prediction, one instruction at a time.', status: 'planned' },
+  { id: 'caches', name: 'Caches and the memory hierarchy', blurb: 'Why reading memory in order is many times faster than jumping around.', status: 'planned' },
+  { id: 'gpu-parallelism', name: 'How GPUs run thousands of threads', blurb: 'Warps, workgroups and memory coalescing, using the WebGPU kernels inside this app as examples.', status: 'planned' },
   {
     id: 'boids',
     name: 'Flocking (boids)',
@@ -264,64 +286,135 @@ export const CATEGORIES: Category[] = [
 ];
 
 /**
- * The index, organised as families and sub-families. To add a program, add a
- * Category above and put its id in the right place here (new groups are fine).
+ * The index: subjects, then topics and sub-topics, as deep as needed. Leaves
+ * (children that are strings) are simulations from CATEGORIES; `lessons` are
+ * Learn topic ids (src/learn/topics.ts) explained at that level. To add a
+ * simulation or a lesson, put its id in the right group (new groups are fine).
+ * Every category and every Learn topic is placed exactly once (see the tests),
+ * and lessons are read in tree order (the Learn pager follows it).
  */
 export const TREE: CategoryGroup[] = [
   {
-    id: 'cellular',
-    name: 'Cellular automata',
-    blurb: 'A grid of cells that all update at once, each looking only at its neighbours.',
+    id: 'complex-systems',
+    icon: '✺',
+    name: 'Complex systems',
+    blurb: 'Tiny programs, enormous behaviour: cellular automata, rewriting systems and swarms, where simple local rules make patterns nobody wrote down.',
+    lessons: ['simple-programs', 'classes', 'irreducibility', 'experimenting', 'interesting'],
     children: [
-      { id: 'ca1d', name: 'One-dimensional', blurb: 'A single row of cells; time runs down the page.', children: ['eca', 'tca3'] },
       {
-        id: 'ca2d',
-        name: 'Two-dimensional',
-        blurb: 'A flat grid of cells; time is animation.',
+        id: 'cellular',
+        name: 'Cellular automata',
+        blurb: 'A grid of cells that all update at once, each looking only at its neighbours.',
         children: [
-          'life',
-          { id: 'ca-continuous', name: 'Continuous (convolution)', blurb: 'Cells hold any value from 0 to 1 and look at their neighbourhood through a weighted sum, a convolution with a kernel.', children: ['conv', 'lenia'] },
+          { id: 'ca1d', name: 'One-dimensional', blurb: 'A single row of cells; time runs down the page.', lessons: ['eca', 'totalistic'], children: ['eca', 'tca3'] },
+          {
+            id: 'ca2d',
+            name: 'Two-dimensional',
+            blurb: 'A flat grid of cells; time is animation.',
+            lessons: ['life', 'life-objects'],
+            children: [
+              'life',
+              { id: 'ca-continuous', name: 'Continuous (convolution)', blurb: 'Cells hold any value from 0 to 1 and look at their neighbourhood through a weighted sum, a convolution with a kernel.', lessons: ['convolution', 'lenia'], children: ['conv', 'lenia'] },
+            ],
+          },
+          { id: 'ca-variants', name: 'Variants', blurb: 'Relaxing the “everyone updates at once” assumption.', lessons: ['mobile'], children: ['mobile'] },
         ],
       },
-      { id: 'ca-variants', name: 'Variants', blurb: 'Relaxing the “everyone updates at once” assumption.', children: ['mobile'] },
+      {
+        id: 'rewriting',
+        name: 'Rewriting systems',
+        blurb: 'Programs that repeatedly replace pieces of a structure with other pieces.',
+        children: [
+          { id: 'graphs', name: 'Graphs and hypergraphs', blurb: 'Rewriting networks of relations, where space itself can emerge.', lessons: ['hypergraphs', 'arity', 'signatures', 'dimension'], children: ['hypergraph'] },
+          { id: 'strings', name: 'Strings and sequences', blurb: 'Rewriting rows of symbols.', lessons: ['substitution', 'tag', 'multiway'], children: ['substitution', 'tag', 'multiway'] },
+        ],
+      },
+      {
+        id: 'particles',
+        name: 'Particles and collective motion',
+        blurb: 'No grid at all: particles move continuously and interact with whatever is nearby. Cells, swimmers and flocks emerge from a handful of numbers.',
+        lessons: ['particle-life', 'particle-organisms', 'boids'],
+        children: ['particle-life', 'boids'],
+      },
     ],
   },
   {
-    id: 'rewriting',
-    name: 'Rewriting systems',
-    blurb: 'Programs that repeatedly replace pieces of a structure with other pieces.',
+    id: 'ai',
+    icon: '◈',
+    name: 'AI and machine learning',
+    blurb: 'What actually happens inside the models: how networks learn from gradients, why attention works, and how agents learn from reward.',
     children: [
-      { id: 'graphs', name: 'Graphs and hypergraphs', blurb: 'Rewriting networks of relations, where space itself can emerge.', children: ['hypergraph'] },
-      { id: 'strings', name: 'Strings and sequences', blurb: 'Rewriting rows of symbols.', children: ['substitution', 'tag', 'multiway'] },
+      { id: 'ai-learning', name: 'How networks learn', blurb: 'Loss landscapes, gradients and the backpropagation that computes them.', children: ['gradient-descent', 'backprop'] },
+      { id: 'ai-architectures', name: 'Architectures', blurb: 'The building blocks of modern models.', children: ['attention', 'diffusion'] },
+      { id: 'ai-agents', name: 'Agents', blurb: 'Learning to act from trial, error and reward.', children: ['reinforcement-learning'] },
     ],
   },
   {
-    id: 'particles',
-    name: 'Particle systems',
-    blurb: 'No grid at all: particles move continuously and interact with whatever is nearby. Not cellular automata, but the same story of simple local rules and emergent structure.',
-    children: ['particle-life', 'boids'],
+    id: 'math',
+    icon: '∑',
+    name: 'Mathematics',
+    blurb: 'The ideas everything else is built on, made visual: transformations you can drag, distributions you can sample, signals you can take apart.',
+    children: [
+      { id: 'math-linear', name: 'Linear algebra', blurb: 'Vectors, matrices and what they do to space.', children: ['linear-maps', 'eigenvectors'] },
+      { id: 'math-probability', name: 'Probability and information', blurb: 'Reasoning with uncertainty, and measuring surprise.', children: ['bayes', 'information'] },
+      { id: 'math-signals', name: 'Signals', blurb: 'Breaking any shape into waves.', children: ['fourier'] },
+      { id: 'math-dynamics', name: 'Dynamics and chaos', blurb: 'Simple equations with unpredictable futures.', children: ['chaos'] },
+    ],
+  },
+  {
+    id: 'physics',
+    icon: '⚛',
+    name: 'Physics',
+    blurb: 'Simulations of the physical world, from orbits to magnets, and the numerical tricks that keep them stable.',
+    children: [
+      { id: 'physics-mechanics', name: 'Mechanics', blurb: 'Forces, motion and how to integrate them without blowing up.', children: ['integrators'] },
+      { id: 'physics-statistical', name: 'Statistical physics', blurb: 'Order from many interacting parts.', children: ['ising'] },
+      { id: 'physics-waves', name: 'Waves', blurb: 'Interference, resonance and the wave equation.', children: ['waves'] },
+    ],
+  },
+  {
+    id: 'cs',
+    icon: '⌘',
+    name: 'Computer science',
+    blurb: 'What computation is, and the clever algorithms behind games, graphics and physics engines, taken apart step by step.',
+    children: [
+      {
+        id: 'machines',
+        name: 'Models of computation',
+        blurb: 'Programs with an explicit head or registers, closest to ordinary computers, and the limits of what any computer can do.',
+        lessons: ['turing', 'machine-behaviour', 'register'],
+        children: ['turing', 'register'],
+      },
+      {
+        id: 'algorithms',
+        name: 'Algorithms',
+        blurb: 'Clever techniques from games and graphics, taken apart so you can watch every step and break them on purpose.',
+        children: [
+          { id: 'alg-graphics', name: 'Graphics', blurb: 'Drawing huge worlds fast.', lessons: ['cluster-lod'], children: ['cluster-lod', 'marching-squares'] },
+          { id: 'alg-physics', name: 'Physics and collision', blurb: 'Making things touch, bounce and not fall through each other.', lessons: ['ccd'], children: ['ccd', 'spatial-hash', 'bvh'] },
+          { id: 'alg-search', name: 'Search', blurb: 'Finding the way.', children: ['pathfinding'] },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'hardware',
+    icon: '▣',
+    name: 'Computer hardware',
+    blurb: 'From a single transistor to a GPU running thousands of threads: how the machine under the code really works.',
+    children: [
+      { id: 'hw-logic', name: 'Digital logic', blurb: 'Switches that compute.', children: ['logic-gates'] },
+      { id: 'hw-cpu', name: 'Processors and memory', blurb: 'How a CPU keeps busy, and why memory is the bottleneck.', children: ['cpu-pipeline', 'caches'] },
+      { id: 'hw-gpu', name: 'GPUs', blurb: 'Massive parallelism, the engine of graphics and deep learning.', children: ['gpu-parallelism'] },
+    ],
   },
   {
     id: 'games',
+    icon: '◉',
     name: 'Games',
-    blurb: 'Playable worlds built from the programs above. Nothing in them is animated by hand: the creatures are the simulation.',
+    blurb: 'Playable worlds built from the simulations above. Nothing in them is animated by hand: the creatures are the simulation.',
+    lessons: ['swarm-pilot'],
     children: ['swarm-pilot'],
-  },
-  {
-    id: 'algorithms',
-    name: 'Algorithms',
-    blurb: 'Clever techniques from games and graphics, taken apart so you can watch every step and break them on purpose.',
-    children: [
-      { id: 'alg-graphics', name: 'Graphics', blurb: 'Drawing huge worlds fast.', children: ['cluster-lod', 'marching-squares'] },
-      { id: 'alg-physics', name: 'Physics and collision', blurb: 'Making things touch, bounce and not fall through each other.', children: ['ccd', 'spatial-hash', 'bvh'] },
-      { id: 'alg-search', name: 'Search', blurb: 'Finding the way.', children: ['pathfinding'] },
-    ],
-  },
-  {
-    id: 'machines',
-    name: 'Machines',
-    blurb: 'Programs with an explicit head or registers, closest to ordinary computers.',
-    children: ['turing', 'register'],
   },
 ];
 
@@ -346,4 +439,39 @@ export function trail(id: string, groups: (CategoryGroup | string)[] = TREE, pat
 /** All category ids under a group, depth first. */
 export function leaves(g: CategoryGroup): string[] {
   return g.children.flatMap((c) => (isGroup(c) ? leaves(c) : [c]));
+}
+
+/** Every group in the tree, depth first. */
+export function allGroups(groups: CategoryGroup[] = TREE): CategoryGroup[] {
+  return groups.flatMap((g) => [g, ...allGroups(g.children.filter(isGroup))]);
+}
+
+export function group(id: string): CategoryGroup | undefined {
+  return allGroups().find((g) => g.id === id);
+}
+
+/** The chain of groups leading to a group, including itself. */
+export function groupTrail(id: string, groups: CategoryGroup[] = TREE, path: CategoryGroup[] = []): CategoryGroup[] | null {
+  for (const g of groups) {
+    if (g.id === id) return [...path, g];
+    const found = groupTrail(id, g.children.filter(isGroup), [...path, g]);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** The chain of groups that holds a Learn topic, for breadcrumbs. */
+export function lessonTrail(topicId: string): CategoryGroup[] | null {
+  const g = allGroups().find((x) => x.lessons?.includes(topicId));
+  return g ? groupTrail(g.id) : null;
+}
+
+/** All Learn topic ids in the tree, in reading order. */
+export function lessonOrder(groups: CategoryGroup[] = TREE): string[] {
+  return groups.flatMap((g) => [...(g.lessons ?? []), ...lessonOrder(g.children.filter(isGroup))]);
+}
+
+/** All lessons under a group, its sub-groups included. */
+export function groupLessons(g: CategoryGroup): string[] {
+  return lessonOrder([g]);
 }

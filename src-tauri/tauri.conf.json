@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Emergent Complexity",
+  "productName": "Stutorials",
+  "mainBinaryName": "Stutorials",
   "version": "../package.json",
   "identifier": "io.github.diamenciarz.emergentcomplexity",
   "build": {
@@ -12,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Emergent Complexity",
+        "title": "Stutorials",
         "width": 1400,
         "height": 900,
         "minWidth": 900,
@@ -36,10 +37,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "shortDescription": "Explore simple programs and emergent complexity",
+    "shortDescription": "Interactive explanations and simulations",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
       }
     },
     "createUpdaterArtifacts": true
