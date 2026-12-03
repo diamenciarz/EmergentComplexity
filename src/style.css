@@ -614,3 +614,19 @@ span.lf-bit { cursor: default; display: inline-block; }
 .bd-sweep .axis { stroke: var(--muted); stroke-width: 1; }
 .bd-sweep .tick { fill: var(--muted); font-size: 10px; }
 .bd-sweep .pt { fill: var(--accent); }
+
+/* Swarm Pilot evolution tree */
+.sp-evo-card { max-width: 1000px; }
+.sp-evo { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 12px 0 16px; }
+.sp-evo-branch { display: flex; flex-direction: column; gap: 8px; }
+.sp-evo-branch h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #8d93a3; }
+.sp-evo-node { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid #2d3342; background: #141822; color: #aab1c0; font: inherit; font-size: 12px; cursor: default; position: relative; }
+.sp-evo-node + .sp-evo-node::before { content: ''; position: absolute; left: 18px; top: -9px; height: 8px; border-left: 2px solid #2d3342; }
+.sp-evo-node b { color: #e8ecf4; font-size: 13px; }
+.sp-evo-node em { font-style: normal; color: #8d93a3; }
+.sp-evo-node.open { border-color: rgb(255, 200, 70); cursor: pointer; box-shadow: 0 0 12px rgba(255, 200, 70, 0.25); }
+.sp-evo-node.open em { color: rgb(255, 200, 70); }
+.sp-evo-node.open:hover { background: #1d2230; }
+.sp-evo-node.owned { border-color: #4ade80; background: #13241b; }
+.sp-evo-node.owned em { color: #4ade80; }
+.sp-evo-node.locked { opacity: 0.55; }

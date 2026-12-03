@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AMMO, applyContacts, buyUpgrade, shipStats, UPGRADE_COST, Bullet, danger, startTick, FOOD, forcesAt, HAZARD, makeWorld, newShip, nextChange, SHIP, stepShip, TICKS_PER_SECOND } from '../src/categories/game/world';
+import { AMMO, applyContacts, canEvolve, evolve, EVOLUTION, shipStats, useAbility, Bullet, danger, startTick, FOOD, forcesAt, HAZARD, makeWorld, newShip, nextChange, SHIP, stepShip, TICKS_PER_SECOND } from '../src/categories/game/world';
 
 const idle = { thrust: false, reverse: false, left: false, right: false, fire: false };
 
@@ -139,17 +139,42 @@ describe('counter resets', () => {
   });
 });
 
-describe('upgrades', () => {
-  it('cost nectar, stop at the top level and change the ship', () => {
+describe('evolution', () => {
+  it('needs nectar and the mutation before it, and changes the cell', () => {
     const s = newShip(makeWorld(3));
-    expect(buyUpgrade(s, 0)).toBe(false);
+    expect(evolve(s, 'flagellum')).toBe(false);
     s.nectar = 100;
+    expect(canEvolve(s, 'cilia')).toBe(false);
     const base = shipStats(s);
-    for (let k = 0; k < 3; k++) expect(buyUpgrade(s, 1)).toBe(true);
-    expect(buyUpgrade(s, 1)).toBe(false);
-    expect(s.nectar).toBe(100 - UPGRADE_COST.reduce((a, b) => a + b, 0));
-    expect(shipStats(s).maxHull).toBeGreaterThan(base.maxHull);
-    buyUpgrade(s, 0);
+    expect(evolve(s, 'flagellum')).toBe(true);
+    expect(evolve(s, 'flagellum')).toBe(false);
+    expect(evolve(s, 'cilia')).toBe(true);
+    expect(s.nectar).toBe(100 - EVOLUTION.find((m) => m.id === 'flagellum')!.cost - EVOLUTION.find((m) => m.id === 'cilia')!.cost);
     expect(shipStats(s).speed).toBeGreaterThan(base.speed);
+    expect(shipStats(s).strafe).toBeGreaterThan(base.strafe);
+  });
+
+  it('every mutation names an earlier one in its own branch as its requirement', () => {
+    EVOLUTION.forEach((m, i) => {
+      if (!m.requires) return;
+      const r = EVOLUTION.findIndex((x) => x.id === m.requires);
+      expect(r).toBeGreaterThanOrEqual(0);
+      expect(r).toBeLessThan(i);
+      expect(EVOLUTION[r].branch).toBe(m.branch);
+    });
+  });
+
+  it('abilities need their mutation and then cool down', () => {
+    const s = newShip(makeWorld(3));
+    expect(useAbility(s, 'camo')).toBe(false);
+    s.traits.push('membrane', 'camo');
+    expect(useAbility(s, 'camo')).toBe(true);
+    expect(s.camo).toBeGreaterThan(0);
+    expect(useAbility(s, 'camo')).toBe(false);
+    const c = { thrust: false, reverse: false, left: false, right: false, fire: false };
+    const n = s.camoCooldown;
+    for (let t = 0; t <= n; t++) stepShip(s, c, [], 0);
+    expect(s.camo).toBe(0);
+    expect(useAbility(s, 'camo')).toBe(true);
   });
 });

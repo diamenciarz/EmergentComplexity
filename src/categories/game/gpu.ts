@@ -47,8 +47,12 @@ export const MAX_EXTRA = EDGE_BASE + MAX_EDGES;
 /** Freed plant vertices waiting to become particles: each request moves one particle of its colour, from out of sight, to the vertex. */
 export const MAX_SPAWNS = 8;
 /** Bullet blasts in effect this frame: every red dot inside one is destroyed. */
-export const MAX_BLASTS = 4;
-export interface Blast { x: number; y: number; radius: number }
+export const MAX_BLASTS = 8;
+export interface Blast { x: number; y: number; radius: number; chain?: number }
+/** What the cell's mutations change on the GPU this frame. */
+export interface CellEffects { mouth: number; repulsor: number; escort: boolean; camo: boolean; bait: { x: number; y: number } | null; flee: number }
+/** Kill spots a chain blast leaves behind: a ring of this many entries (x, y, generations left). */
+export const CHAIN_RING = 16;
 export interface SpawnRequest { x: number; y: number; colour: number; uid: number }
 export const EMPTY = 15;
 export const EDGE = 14;
@@ -83,7 +87,9 @@ const C_POLLEN = C_SPAWN + MAX_SPAWNS;
 const C_BLAST = C_POLLEN + MAX_STATIC;
 /** Then how many particle-steps ran into the speed cap (a debug statistic). */
 const C_CAPPED = C_BLAST + 2 * MAX_BULLETS;
-const COUNTERS = C_CAPPED + 1;
+/** Then the number of chain kills so far, and the ring of their spots. */
+const C_CHAIN = C_CAPPED + 1;
+const COUNTERS = C_CHAIN + 1 + 3 * CHAIN_RING;
 /** Slots in the header: pollen picked up from blooms, and pollen loads red particles knocked off. */
 const C_PICKUP = 5;
 const C_STOLEN = 6;
@@ -131,8 +137,9 @@ struct Game {
   flock: array<vec4f, 3>,
   bullets: array<vec4f, ${MAX_BULLETS}>, // x, y, slot, uid (bits of a u32)
   spawns: array<vec4f, ${MAX_SPAWNS}>,   // x, y, colour, uid (bits of a u32; 0 = none)
-  blasts: array<vec4f, ${MAX_BLASTS}>,   // x, y, radius (0 = none)
-  limits: vec4f,    // top particle speed (velocity units; 0 = none)
+  blasts: array<vec4f, ${MAX_BLASTS}>,   // x, y, radius (0 = none), chain generations left
+  limits: vec4f,    // top particle speed (velocity units; 0 = none), mouth radius, repulsor strength, escort (1/0)
+  abil: vec4f,      // camouflage (1/0), bait strength (0 = none), bait x, y
 };
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read_write> A: array<vec4f>;
@@ -189,7 +196,7 @@ ${scanKernel('escan', EOFF)}
 /** How a pollen load changes the way particles of colour t feel a flyer: red hunts carriers, the others shift a little. */
 fn pollenBias(t: u32) -> f32 {
   switch t {
-    case ${HAZARD}u: { return 0.7; }
+    case ${HAZARD}u: { return select(0.7, -1.2, G.limits.w > 0.5); }
     case 1u: { return 0.1; }
     case 2u: { return -0.15; }
     case 3u: { return 0.15; }
@@ -445,8 +452,26 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   if (ti == ${HAZARD}u && shot == 0u) {
     for (var q = 0u; q < ${MAX_BLASTS}u; q++) {
       let bz = G.blasts[q];
-      if (bz.z > 0.0 && length(wrapd(bz.xy - pi.xy)) < bz.z) { shot = 1u; break; }
+      if (bz.z > 0.0 && length(wrapd(bz.xy - pi.xy)) < bz.z) {
+        shot = 1u;
+        // Chain shot: this dot bursts too; the CPU sets off a smaller blast here.
+        if (bz.w >= 1.0) {
+          let k = atomicAdd(&C[${C_CHAIN}u], 1u) % ${CHAIN_RING}u;
+          atomicStore(&C[${C_CHAIN}u + 1u + 3u * k], bitcast<u32>(pi.x));
+          atomicStore(&C[${C_CHAIN}u + 2u + 3u * k], bitcast<u32>(pi.y));
+          atomicStore(&C[${C_CHAIN}u + 3u + 3u * k], u32(bz.w) - 1u);
+        }
+        break;
+      }
     }
+  }
+
+  // Attractor bait: red dots are drawn to it.
+  if (ti == ${HAZARD}u && G.abil.y > 0.0) {
+    let d = wrapd(G.abil.zw - pi.xy);
+    let dist = length(d);
+    let reach = P.r * 4.0;
+    if (dist > 0.0 && dist < reach) { f += d / dist * G.abil.y * (1.0 - 0.5 * dist / reach); }
   }
 
   // The ship: a strong, long-range pull or push that the seasons change, with no repulsive core.
@@ -454,10 +479,16 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   if (G.misc.w > 0.5) {
     let d = wrapd(G.ship.xy - pi.xy);
     let dist = length(d);
-    if (dist > 0.0 && dist < G.ship.z) {
+    let camo = ti == ${HAZARD}u && G.abil.x > 0.5;
+    if (dist > 0.0 && dist < G.ship.z && !camo) {
       f += d / dist * react(ti) * G.misc.x * (1.0 - dist / G.ship.z);
     }
-    if (dist < G.ship.w) {
+    // Repulsor membrane: red dots close by are pushed away.
+    if (ti == ${HAZARD}u && G.limits.z > 0.0 && dist > 0.0 && dist < G.ship.z * 0.5) {
+      f -= d / dist * G.misc.x * G.limits.z * 1.5 * (1.0 - dist / (G.ship.z * 0.5));
+    }
+    // A bigger mouth eats food and ammo from further away (bites still need contact).
+    if (dist < G.ship.w || (ti != ${HAZARD}u && dist < G.limits.y)) {
       if (ti == ${HAZARD}u) { atomicAdd(&C[0], 1u); eaten = true; }
       else if (ti == ${FOOD}u) { atomicAdd(&C[1], 1u); eaten = true; }
       else if (ti == ${AMMO}u) { atomicAdd(&C[2], 1u); eaten = true; }
@@ -553,7 +584,7 @@ export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
 /** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
-export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
@@ -613,7 +644,7 @@ export class GameGpu {
     this.starts = device.createBuffer({ size: 2 * (MAX_CELLS + 1) * 4, usage: S });
     this.matrix = device.createBuffer({ size: K_ALL * K_ALL * 4, usage: S });
     this.params = device.createBuffer({ size: 48, usage: U });
-    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 1), usage: U });
+    this.game = device.createBuffer({ size: 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 2), usage: U });
     this.counters = device.createBuffer({ size: COUNTERS * 4, usage: S });
     this.staging = device.createBuffer({ size: COUNTERS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.viewBuf = device.createBuffer({ size: VIEW_BYTES, usage: U });
@@ -712,23 +743,25 @@ export class GameGpu {
   }
 
   /** Per-frame inputs: the current matrix and ship reactions, the ship and the bullets. */
-  setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number, spawns: (SpawnRequest | null)[] = [], blasts: Blast[] = [], topSpeed = 0): void {
+  setFrame(w: WorldSpec, matrix: number[], ship: number[], sx: number, sy: number, alive: boolean, bullets: GpuBullet[], exclusion: number, spawns: (SpawnRequest | null)[] = [], blasts: Blast[] = [], topSpeed = 0, cell: CellEffects = { mouth: 0, repulsor: 0, escort: false, camo: false, bait: null, flee: 1 }): void {
     const m = new Float32Array(K_ALL * K_ALL);
     m.set(matrix.slice(0, K_ALL * K_ALL));
     this.device.queue.writeBuffer(this.matrix, 0, m);
-    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 1));
+    const buf = new ArrayBuffer(16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 2));
     const f = new Float32Array(buf), u = new Uint32Array(buf);
     f.set([sx, sy, SHIP.reach * w.r, SHIP.radius, SHIP.pull, SHIP.bulletRadius, exclusion, alive ? 1 : 0]);
     u[8] = w.seed >>> 0; u[9] = Math.min(MAX_BULLETS, bullets.length); u[10] = this.extras; u[11] = MAX_STATIC;
     f.set(ship.slice(0, 8), 12);
-    f.set([FLOCK.sight, FLOCK.personal, FLOCK.maxSpeed, FLOCK.minSpeed, FLOCK.align, FLOCK.cohere, FLOCK.separate, FLOCK.avoid, FLOCK.flee, FLOCK.particles, EDGE_RADIUS, IMPACT_SPEED], 20);
+    f.set([FLOCK.sight, FLOCK.personal, FLOCK.maxSpeed, FLOCK.minSpeed, FLOCK.align, FLOCK.cohere, FLOCK.separate, FLOCK.avoid, FLOCK.flee * cell.flee, FLOCK.particles, EDGE_RADIUS, IMPACT_SPEED], 20);
     bullets.slice(0, MAX_BULLETS).forEach((b, i) => { f.set([b.x, b.y, b.slot], 32 + i * 4); u[35 + i * 4] = b.uid >>> 0; });
     const s0 = 32 + MAX_BULLETS * 4;
     spawns.slice(0, MAX_SPAWNS).forEach((q, i) => { if (!q) return; f.set([q.x, q.y, q.colour], s0 + i * 4); u[s0 + 3 + i * 4] = q.uid >>> 0; });
     const b0 = s0 + MAX_SPAWNS * 4;
-    blasts.slice(0, MAX_BLASTS).forEach((q, i) => f.set([q.x, q.y, q.radius], b0 + i * 4));
+    blasts.slice(0, MAX_BLASTS).forEach((q, i) => f.set([q.x, q.y, q.radius, q.chain ?? 0], b0 + i * 4));
     // Top speed in world widths per second, as a velocity (positions move by v·dt per step, TICKS_PER_SECOND steps a second).
-    f[b0 + MAX_BLASTS * 4] = topSpeed > 0 ? topSpeed / (DT * TICKS_PER_SECOND) : 0;
+    const l0 = b0 + MAX_BLASTS * 4;
+    f.set([topSpeed > 0 ? topSpeed / (DT * TICKS_PER_SECOND) : 0, cell.mouth, cell.repulsor, cell.escort ? 1 : 0], l0);
+    f.set([cell.camo ? 1 : 0, cell.bait ? SHIP.baitPull : 0, cell.bait?.x ?? 0, cell.bait?.y ?? 0], l0 + 4);
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
 
@@ -802,7 +835,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)) };
     } catch {
       return null;
     } finally {

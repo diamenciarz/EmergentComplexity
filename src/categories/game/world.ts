@@ -170,41 +170,90 @@ export interface Ship {
   cooldown: number;
   /** Nectar collected from pollinated plants, spent on upgrades. */
   nectar: number;
-  /** Upgrade levels, indexed like UPGRADES. */
-  up: number[];
+  /** Mutations the cell has evolved (ids from EVOLUTION). */
+  traits: string[];
+  /** Ticks left on an active ability, and ticks until it can be used again. */
+  camo: number;
+  camoCooldown: number;
+  bait: { x: number; y: number; ticks: number } | null;
+  baitCooldown: number;
 }
 
-/** Ship upgrades, bought with nectar (keys 1–4). Each has MAX_LEVEL levels; level k costs UPGRADE_COST[k]. */
-export const UPGRADES = [
-  { key: 'flagellum', name: 'Flagellum', what: 'faster swimming' },
-  { key: 'membrane', name: 'Membrane', what: 'more health and shield' },
-  { key: 'blast', name: 'Spore burst', what: 'bigger blasts, more ammo' },
-  { key: 'regen', name: 'Regrowth', what: 'shield regrows over time' },
-] as const;
-export const MAX_LEVEL = 3;
-export const UPGRADE_COST = [2, 4, 7];
+/**
+ * The evolutionary tree: a few directions the cell can mutate in, each a short chain.
+ * A mutation needs the one before it in its branch, and costs nectar.
+ */
+export interface Mutation { id: string; branch: string; name: string; what: string; cost: number; requires?: string }
+export const EVOLUTION: Mutation[] = [
+  { id: 'flagellum', branch: 'Motion', name: 'Flagellum', what: '18% faster swimming.', cost: 2 },
+  { id: 'cilia', branch: 'Motion', name: 'Cilia', what: 'Sharper turns and fast sideways moves (Q/E).', cost: 3, requires: 'flagellum' },
+  { id: 'flagellum2', branch: 'Motion', name: 'Double flagellum', what: 'Another 18% faster.', cost: 5, requires: 'cilia' },
+  { id: 'mouth', branch: 'Feeding', name: 'Bigger mouth', what: 'Eat food and ammo from further away.', cost: 2 },
+  { id: 'bait', branch: 'Feeding', name: 'Attractor bait', what: 'Press B to drop a lure that draws red dots to it for 6 s.', cost: 4, requires: 'mouth' },
+  { id: 'repulsor', branch: 'Feeding', name: 'Repulsor membrane', what: 'Red dots near you are pushed away.', cost: 6, requires: 'bait' },
+  { id: 'membrane', branch: 'Defence', name: 'Thick membrane', what: '+25 health and +25 shield.', cost: 2 },
+  { id: 'camo', branch: 'Defence', name: 'Camouflage', what: 'Press C: red dots lose track of you for 3 s.', cost: 4, requires: 'membrane' },
+  { id: 'regrowth', branch: 'Defence', name: 'Regrowth', what: 'Your shield regrows while you are healthy.', cost: 5, requires: 'camo' },
+  { id: 'spores', branch: 'Spores', name: 'Spore burst', what: 'Bigger blasts and 20 more ammo.', cost: 2 },
+  { id: 'chain', branch: 'Spores', name: 'Chain shot', what: 'Red dots destroyed by a blast burst too.', cost: 5, requires: 'spores' },
+  { id: 'spores2', branch: 'Spores', name: 'Heavy spores', what: 'Even bigger blasts and 20 more ammo.', cost: 5, requires: 'chain' },
+  { id: 'pheromone', branch: 'Flock', name: 'Pheromone', what: 'Flocks follow you instead of fleeing.', cost: 3 },
+  { id: 'escort', branch: 'Flock', name: 'Escort flock', what: 'Flyers carrying pollen push red dots away.', cost: 5, requires: 'pheromone' },
+];
+export const BRANCHES = [...new Set(EVOLUTION.map((m) => m.branch))];
 
-/** The ship's numbers after upgrades. */
-export function shipStats(s: Pick<Ship, 'up'>) {
-  const [fl, mem, bl, re] = s.up;
+export const hasTrait = (s: Pick<Ship, 'traits'>, id: string) => s.traits.includes(id);
+
+/** Whether the cell can evolve this mutation now: not yet owned, its predecessor owned, enough nectar. */
+export function canEvolve(s: Ship, id: string): boolean {
+  const m = EVOLUTION.find((x) => x.id === id);
+  return !!m && !hasTrait(s, id) && (!m.requires || hasTrait(s, m.requires)) && s.nectar >= m.cost;
+}
+
+/** Evolves a mutation if possible. Returns true if it happened. */
+export function evolve(s: Ship, id: string): boolean {
+  if (!canEvolve(s, id)) return false;
+  const m = EVOLUTION.find((x) => x.id === id)!;
+  s.nectar -= m.cost;
+  s.traits.push(id);
+  if (id === 'membrane') s.hull += 25;
+  return true;
+}
+
+/** The ship's numbers after mutations. */
+export function shipStats(s: Pick<Ship, 'traits'>) {
+  const t = (id: string) => s.traits.includes(id);
+  const spores = (t('spores') ? 1 : 0) + (t('spores2') ? 1 : 0);
   return {
-    speed: 1 + 0.18 * fl,
-    maxHull: SHIP.maxHull + 25 * mem,
-    maxArmour: SHIP.maxArmour + 25 * mem,
-    maxAmmo: SHIP.maxAmmo + 20 * bl,
-    blast: SHIP.blastRadius * (1 + 0.45 * bl),
+    speed: 1 + 0.18 * ((t('flagellum') ? 1 : 0) + (t('flagellum2') ? 1 : 0)),
+    strafe: t('cilia') ? 1.8 : 1,
+    turn: t('cilia') ? 1.35 : 1,
+    mouth: t('mouth') ? 1.45 : 1,
+    maxHull: SHIP.maxHull + (t('membrane') ? 25 : 0),
+    maxArmour: SHIP.maxArmour + (t('membrane') ? 25 : 0),
+    maxAmmo: SHIP.maxAmmo + 20 * spores,
+    blast: SHIP.blastRadius * (1 + 0.45 * spores),
+    chain: t('chain'),
     /** Shield points regrown per second (while the hull is full). */
-    regen: 1.5 * re,
+    regen: t('regrowth') ? 2 : 0,
+    repulsor: t('repulsor') ? 1 : 0,
+    pheromone: t('pheromone'),
+    escort: t('escort'),
   };
 }
 
-/** Buys the next level of upgrade i if the ship has the nectar for it. Returns true if bought. */
-export function buyUpgrade(s: Ship, i: number): boolean {
-  const lvl = s.up[i];
-  if (lvl === undefined || lvl >= MAX_LEVEL || s.nectar < UPGRADE_COST[lvl]) return false;
-  s.nectar -= UPGRADE_COST[lvl];
-  s.up[i] = lvl + 1;
-  if (UPGRADES[i].key === 'membrane') s.hull += 25;
+/** Uses an active ability (camouflage or bait) if the cell has it and it is ready. */
+export function useAbility(s: Ship, id: 'camo' | 'bait'): boolean {
+  if (!hasTrait(s, id)) return false;
+  if (id === 'camo') {
+    if (s.camoCooldown > 0) return false;
+    s.camo = Math.round(SHIP.camoTime * TICKS_PER_SECOND);
+    s.camoCooldown = Math.round(SHIP.camoCooldown * TICKS_PER_SECOND);
+  } else {
+    if (s.baitCooldown > 0) return false;
+    s.bait = { x: s.x, y: s.y, ticks: Math.round(SHIP.baitTime * TICKS_PER_SECOND) };
+    s.baitCooldown = Math.round(SHIP.baitCooldown * TICKS_PER_SECOND);
+  }
   return true;
 }
 
@@ -259,11 +308,17 @@ export const SHIP = {
   dotTopSpeed: 0.15,
   /** How close the cell must come to a nectar vertex to collect it. */
   nectarReach: 2.5,
+  camoTime: 3,
+  camoCooldown: 15,
+  baitTime: 6,
+  baitCooldown: 14,
+  /** How hard the bait pulls red dots, relative to the particle force. */
+  baitPull: 3,
 };
 
 export function newShip(w: WorldSpec): Ship {
   const r = rng((w.seed ^ 0xc0ffee) >>> 0);
-  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, armour: 0, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0, nectar: 0, up: UPGRADES.map(() => 0) };
+  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, armour: 0, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0, nectar: 0, traits: [], camo: 0, camoCooldown: 0, bait: null, baitCooldown: 0 };
 }
 
 const wrap = (x: number) => x - Math.floor(x);
@@ -281,16 +336,16 @@ export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, 
       const target = Math.atan2(my, mx);
       let da = target - s.angle;
       da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI;
-      s.angle += Math.sign(da) * Math.min(Math.abs(da), SHIP.swimTurn * dt);
+      s.angle += Math.sign(da) * Math.min(Math.abs(da), SHIP.swimTurn * st.turn * dt);
     }
     const keep = Math.pow(SHIP.swimDrag, dt);
     s.vx *= keep; s.vy *= keep;
   } else {
-    if (c.left) s.angle -= SHIP.turn * dt;
-    if (c.right) s.angle += SHIP.turn * dt;
+    if (c.left) s.angle -= SHIP.turn * st.turn * dt;
+    if (c.right) s.angle += SHIP.turn * st.turn * dt;
     const fx = Math.cos(s.angle), fy = Math.sin(s.angle);
     const acc = ((c.thrust ? SHIP.thrust : 0) - (c.reverse ? SHIP.reverse : 0)) * st.speed;
-    const side = (c.strafeRight ? SHIP.strafe : 0) - (c.strafeLeft ? SHIP.strafe : 0);
+    const side = ((c.strafeRight ? SHIP.strafe : 0) - (c.strafeLeft ? SHIP.strafe : 0)) * st.strafe * st.speed;
     s.vx += (fx * acc - fy * side) * dt; s.vy += (fy * acc + fx * side) * dt;
     // Traction: split velocity into forward and sideways parts and let the sideways part die quickly.
     let fwd = s.vx * fx + s.vy * fy, lat = -s.vx * fy + s.vy * fx;
@@ -302,6 +357,10 @@ export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, 
   s.x = wrap(s.x + s.vx * dt); s.y = wrap(s.y + s.vy * dt);
   if (s.shield > 0) s.shield--;
   if (s.cooldown > 0) s.cooldown--;
+  if (s.camo > 0) s.camo--;
+  if (s.camoCooldown > 0) s.camoCooldown--;
+  if (s.baitCooldown > 0) s.baitCooldown--;
+  if (s.bait && --s.bait.ticks <= 0) s.bait = null;
   if (st.regen > 0 && s.hull >= st.maxHull && s.hull > 0) s.armour = Math.min(st.maxArmour, s.armour + st.regen * dt);
 
   for (const b of bullets) { b.x = wrap(b.x + b.vx * dt); b.y = wrap(b.y + b.vy * dt); b.ttl--; }

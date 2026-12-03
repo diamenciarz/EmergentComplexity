@@ -11,6 +11,10 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.22.0 · 2026-12-03 · Evolution tree
+- Swarm Pilot: upgrades are now an evolution tree (press T). Spend nectar to mutate your cell in five directions: Motion, Feeding, Defence, Spores and Flock.
+- New mutations: cilia for sharp turns and sideways moves, a bigger mouth, attractor bait (B), a repulsor membrane, camouflage (C), regrowing shield, chain shot, pheromone so flocks follow you, and an escort flock that pushes red away.
+
 ## 0.21.0 · 2026-12-03 · Nectar, upgrades and blasts
 - Swarm Pilot: pollinating a plant grows a golden nectar berry. Touch it to collect it, then press 1–4 to buy upgrades: faster flagellum, tougher membrane, bigger spore bursts with more ammo, and a shield that regrows.
 - Shots now burst on impact and destroy every red dot nearby, so one shot can clear a small cluster.
