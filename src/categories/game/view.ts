@@ -187,8 +187,12 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     }
     // The baseline must be a read of this world; retry while an older read is still in flight.
     last = null;
+    // A null read means another read is still in flight: wait a moment so it can finish (spinning on
+    // already-resolved promises would never give the browser a chance to complete it, and the page froze).
     while (!last || last.epoch !== gpu.counterEpoch) {
       last = await gpu.readCounters();
+      if (disposed || gen !== generation) return;
+      if (!last || last.epoch !== gpu.counterEpoch) await new Promise((r) => setTimeout(r, 16));
       if (disposed || gen !== generation) return;
     }
     ship = newShip(world);

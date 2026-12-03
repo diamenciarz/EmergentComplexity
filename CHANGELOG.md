@@ -11,6 +11,9 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.20.1 · 2026-12-03 · Swarm Pilot new map fix
+- Swarm Pilot no longer freezes when you start a new map or restart during a game.
+
 ## 0.20.0 · 2026-12-02 · Life-like automata and flocking
 - **Life-like automata**: Conway's Game of Life and 262,143 relatives (HighLife, Day & Night, Seeds, Brian's Brain…) on the GPU. Click the birth and survival counts or type a rule like B3/S23, start from random soups or classic patterns (glider gun, R-pentomino, replicator), draw cells, zoom and pan.
 - Browse the named rules, or every Life-like rule sorted by what it does (dies out, freezes, repeats, sparse, chaotic, fills up). The GPU sorts all 262,144 in one go.
