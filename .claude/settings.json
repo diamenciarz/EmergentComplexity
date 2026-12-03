@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(gh api -X PUT repos/diamenciarz/emergentcomplexity/pulls/*/merge *)",
+      "Bash(gh api -X PUT repos/diamenciarz/EmergentComplexity/pulls/*/merge *)"
+    ]
+  }
+}
