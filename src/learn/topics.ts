@@ -6,6 +6,8 @@ import { activationShapes, convolutionWidget, flickerDemo, growthWidget, lifeTab
 import { arityLadder, edgeLab, ternaryFigure, unaryFigure } from './arity';
 import { MACHINE_TOPICS } from './machineTopics';
 import { STRING_TOPICS } from './stringTopics';
+import { NET_TOPICS } from './netTopics';
+import { CODING_TOPICS } from './codingTopics';
 import { FLOCK_TOPICS, LIFE_TOPICS } from './life';
 import { caFigure, centreColumn, classTable, ecaBuilder, figureRow, growthPlot, rewriteSteps, signatureLab, tcaBuilder } from './widgets';
 
@@ -27,7 +29,7 @@ export interface Topic {
   title: string;
   summary: string;
   /** Section on the Learn index. */
-  section: 'Foundations' | 'Cellular automata' | 'Machines' | 'Rewriting systems' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Algorithms' | 'Big ideas';
+  section: 'Foundations' | 'Cellular automata' | 'Machines' | 'Rewriting systems' | 'Hypergraphs' | 'Particle systems' | 'Games' | 'Algorithms' | 'Big ideas' | 'Networks' | 'Information theory';
   blocks: Block[];
 }
 
@@ -439,6 +441,8 @@ export const TOPICS: Topic[] = [
   },
   ...MACHINE_TOPICS,
   ...STRING_TOPICS,
+  ...NET_TOPICS,
+  ...CODING_TOPICS,
   {
     id: 'cluster-lod',
     section: 'Algorithms',

@@ -811,3 +811,67 @@ h2.group-title a:hover, h3.group-title a:hover { color: var(--accent); }
 .nav-lesson > a, .nav-sim > a { font-size: 13px; }
 .topic-concepts .concept-link { color: var(--muted); font-weight: 400; border-bottom-color: var(--line); }
 .concept-page .topic-list, .sub-tiles + .topic-list { margin-bottom: 18px; }
+
+/* Networking and coding lessons */
+.net-svg { width: 100%; max-width: 720px; display: block; font-family: var(--font); user-select: none; }
+.net-svg text { fill: var(--ink); }
+.net-svg .net-title { font-weight: 600; font-size: 14px; }
+.net-svg .net-layer { font-size: 10.5px; fill: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.net-svg .net-layer.big { font-size: 13px; fill: var(--ink); text-transform: none; letter-spacing: 0; }
+.net-svg .net-note { font-size: 11px; fill: var(--muted); font-style: italic; }
+.net-row { fill: color-mix(in srgb, var(--c) 8%, var(--surface)); stroke: color-mix(in srgb, var(--c) 45%, var(--line)); stroke-width: 1; transition: fill 0.25s, stroke-width 0.25s; }
+.net-row.active { fill: color-mix(in srgb, var(--c) 22%, var(--surface)); stroke: var(--c); stroke-width: 2.5; }
+.net-wire { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 2 4; }
+.net-svg .net-part { font-size: 10.5px; font-weight: 600; fill: #fff; }
+.net-bits { fill: var(--canvas-bg, #f7f4ec); stroke: var(--muted); }
+.net-svg .net-bitstext { font: 11px var(--mono); fill: var(--ink); }
+.enc-caption { margin: 0; line-height: 1.5; min-height: 4.5em; }
+.enc-fields { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.enc-field { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.enc-tag { color: #fff; font-weight: 600; font-size: 11px; border-radius: 3px; padding: 1px 6px; min-width: 62px; text-align: center; }
+.osi-svg { max-width: 620px; }
+.osi-btn { cursor: pointer; }
+.osi-btn:hover .net-row { stroke-width: 2; }
+.osi-link { stroke: var(--line); stroke-width: 1.5; }
+.osi-detail h4 { margin: 0 0 4px; }
+.osi-detail p { margin: 0 0 6px; }
+.osi-dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; font-size: 13px; }
+.osi-dl dt { color: var(--muted); }
+.osi-dl dd { margin: 0; }
+.ovh-bar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.ovh-bar span { min-width: 2px; }
+.code-pic { width: 216px; }
+.widget .fig-canvas.code-pic { width: 216px; }
+.bitrow { display: flex; gap: 4px; flex-wrap: wrap; }
+.bitlabel { margin-top: 2px; }
+.bitcell { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 34px; height: 38px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: 600 15px var(--mono); }
+button.bitcell { cursor: pointer; }
+button.bitcell:hover { border-color: var(--ink); }
+.bitcell small { font: 10px var(--font); color: var(--muted); }
+.bitcell.parity { background: color-mix(in srgb, #9333ea 10%, var(--surface)); }
+.bitcell.flipped { border-color: #dc2626; background: color-mix(in srgb, #dc2626 18%, var(--surface)); }
+.bitcell.blame { box-shadow: 0 0 0 2px #16a34a; }
+.cube-svg { max-width: 400px; }
+.cube-edge { stroke: var(--line); stroke-width: 2; }
+.cube-v { cursor: pointer; }
+.cube-dot { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+.cube-dot.code { fill: color-mix(in srgb, var(--accent) 35%, var(--surface)); stroke: var(--accent); stroke-width: 2; }
+.cube-dot.rx { stroke: #dc2626; stroke-width: 3.5; }
+.cube-dot.target { stroke: #16a34a; stroke-width: 3.5; stroke-dasharray: 4 3; }
+.net-svg .cube-label { font: 600 12px var(--mono); }
+.venn-svg { max-width: 380px; }
+.venn-c { fill: color-mix(in srgb, var(--c) 10%, transparent); stroke: var(--c); stroke-width: 2; }
+.venn-c.bad { fill: color-mix(in srgb, #dc2626 12%, transparent); stroke: #dc2626; stroke-width: 3; stroke-dasharray: 6 4; }
+.net-svg .venn-name { font-size: 12px; font-weight: 600; fill: var(--c); }
+.net-svg .venn-name.bad { fill: #dc2626; }
+.venn-bit { cursor: pointer; }
+.venn-dot { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+.venn-dot.parity { fill: color-mix(in srgb, #9333ea 12%, var(--surface)); }
+.venn-dot.flipped { stroke: #dc2626; stroke-width: 3; }
+.venn-dot.blame { stroke: #16a34a; stroke-width: 3.5; }
+.net-svg .venn-val { font: 700 15px var(--mono); }
+.net-svg .venn-pos { font-size: 10px; fill: var(--muted); }
+.hmat { border-collapse: collapse; font: 13px var(--mono); }
+.hmat th, .hmat td { padding: 2px 8px; text-align: center; border-bottom: 1px solid var(--line); }
+.hmat th { font: 600 11px var(--font); color: var(--muted); text-align: left; }
+.hmat .on { background: color-mix(in srgb, #16a34a 20%, transparent); }

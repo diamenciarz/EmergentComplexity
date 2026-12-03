@@ -95,8 +95,8 @@ t('information', 'Entropy and information', '2', S, 'probability', 'surprise in 
 t('mutual-info', 'Mutual information', '2', G, 'information', 'joint and conditional entropy; mutual information; data processing inequality; information diagrams');
 t('source-coding', 'Source coding and Huffman codes', '2', S, 'information', 'prefix codes; Kraft inequality; Shannon’s source coding theorem; Huffman coding; arithmetic coding');
 t('compression', 'Data compression in practice', '3', S, 'source-coding', 'run-length encoding; LZ77 and LZ78; DEFLATE (zip, PNG); transform coding; JPEG and DCT; lossy vs lossless');
-t('channel-capacity', 'Noisy channels and capacity', '3', G, 'mutual-info', 'binary symmetric channel; channel capacity; noisy-channel coding theorem; Shannon-Hartley theorem');
-t('ecc-codes', 'Error-correcting codes', '3', S, 'channel-capacity; rings-fields', 'Hamming distance; parity; Hamming(7,4); CRC as polynomial division; Reed-Solomon (QR codes, CDs); LDPC');
+t('channel-capacity', 'Noisy channels and capacity', '3', G, 'mutual-info', 'binary symmetric channel; channel capacity; noisy-channel coding theorem; Shannon-Hartley theorem', '', ['channel-capacity']);
+t('ecc-codes', 'Error-correcting codes', '3', S, 'channel-capacity; rings-fields', 'Hamming distance; parity; Hamming(7,4); CRC as polynomial division; Reed-Solomon (QR codes, CDs); LDPC', '', ['ecc-codes']);
 
 /* ----------------------------------------------- numerical and iterative */
 area = 'numerical';
@@ -283,7 +283,7 @@ t('os-boot', 'How a computer boots', '3', G, 'os-intro', 'BIOS and UEFI; bootloa
 /* -------------------------------------------------------------- networks */
 area = 'networks';
 group = 'net-basics';
-t('net-layers', 'Layers: the OSI and TCP/IP models', '2', S, '', 'OSI 7-layer model; TCP/IP model; encapsulation; headers; protocols; RFCs; packets, frames and segments');
+t('net-layers', 'Layers: the OSI and TCP/IP models', '2', S, '', 'OSI 7-layer model; TCP/IP model; encapsulation; headers; protocols; RFCs; packets, frames and segments', '', ['net-layers']);
 t('net-performance', 'Bandwidth, latency and throughput', '2', S, 'net-layers', 'bandwidth; latency (propagation, transmission, queuing); RTT; bandwidth-delay product; jitter; packet loss');
 t('physical-layer', 'Signals and the physical layer', '2', S, 'net-layers; channel-capacity', 'line coding; modulation (AM, FM, QAM); Nyquist; Shannon-Hartley; copper, fibre, radio');
 group = 'net-link';
