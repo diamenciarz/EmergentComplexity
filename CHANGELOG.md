@@ -11,6 +11,14 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.29.0 · 2026-12-03 · Easier index and filters
+- The Subjects menu now lists every lesson (📖), simulation (▶) and curriculum topic, with topics folded under each sub-topic.
+- Subject pages go one level at a time: Computer science shows its areas as tiles, and you drill into one. "Show everything on one page" brings back the full list.
+- Search has filters: lessons, simulations or topics; ready to learn, known, locked or skipped; study year; simulation fit; and topics that already have a lesson. A subject page's "Filter these topics" opens them for just that subject.
+- Click a concept on a topic to see every other topic that shares it, in the Learning map's side panel or on its own page.
+- The dependency graph has an Expand button next to Fit to view, and the hover ⤢ button now sits in the visible corner of any picture wider than its box.
+- Plot axes space their numbers by how wide they are, so long step counts no longer overlap.
+
 ## 0.28.0 · 2026-12-03 · Learning map
 - New **Learning map** (in the side bar): everything a five-year Computer Science degree covers, split into 335 lesson-sized topics across 17 areas, each with its key concepts and prerequisites.
 - Every area has its own colour-coded dependency graph: green for what you know, orange for what you are ready to learn next, grey for what is still locked. Hover a topic to trace what it needs and what it unlocks; use Fit to view or ⤢ for full screen.

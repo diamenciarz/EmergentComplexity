@@ -30,7 +30,9 @@ function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, 
 
 export function plot(fn: (x: number) => number, o: PlotOptions): SVGSVGElement {
   const W = o.width ?? 280, H = o.height ?? 140;
-  const L = 30, R = 8, T = 8, B = 22;
+  const yTicks = [o.y0, (o.y0 + o.y1) / 2, o.y1];
+  // the left margin grows with the widest y label; x labels get spaced by their own width
+  const L = Math.max(30, Math.max(...yTicks.map((y) => labelWidth(fmtTick(y)))) + 8), R = 8, T = 8, B = o.xLabel ? 26 : 22;
   const sx = (x: number) => L + ((x - o.x0) / (o.x1 - o.x0)) * (W - L - R);
   const sy = (y: number) => T + (1 - (y - o.y0) / (o.y1 - o.y0)) * (H - T - B);
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cv-plot', role: 'img' });
@@ -43,13 +45,17 @@ export function plot(fn: (x: number) => number, o: PlotOptions): SVGSVGElement {
     }
   }
   // axes and grid
-  for (const y of [o.y0, (o.y0 + o.y1) / 2, o.y1]) {
+  for (const y of yTicks) {
     svg.append(el('line', { x1: L, x2: W - R, y1: sy(y), y2: sy(y), class: 'grid' }));
     svg.append(el('text', { x: L - 4, y: sy(y) + 3.5, 'text-anchor': 'end', class: 'tick' }, fmtTick(y)));
   }
   if (o.y0 < 0 && o.y1 > 0) svg.append(el('line', { x1: L, x2: W - R, y1: sy(0), y2: sy(0), class: 'zero' }));
   if (o.x0 < 0 && o.x1 > 0) svg.append(el('line', { x1: sx(0), x2: sx(0), y1: T, y2: H - B, class: 'zero' }));
-  for (const x of niceTicks(o.x0, o.x1)) svg.append(el('text', { x: sx(x), y: H - B + 13, 'text-anchor': 'middle', class: 'tick' }, fmtTick(x)));
+  for (const x of axisTicks(o.x0, o.x1, W - L - R)) {
+    // a label that would stick out past the right edge is right-aligned instead
+    const t = fmtTick(x), past = sx(x) + labelWidth(t) / 2 > W - 1;
+    svg.append(el('text', { x: past ? W - 1 : sx(x), y: H - B + 13, 'text-anchor': past ? 'end' : 'middle', class: 'tick' }, t));
+  }
   if (o.xLabel) svg.append(el('text', { x: W - R, y: H - 1, 'text-anchor': 'end', class: 'axis' }, o.xLabel));
   for (const m of o.marks ?? []) {
     if (m.x < o.x0 || m.x > o.x1) continue;
@@ -79,12 +85,40 @@ export function plot(fn: (x: number) => number, o: PlotOptions): SVGSVGElement {
   return svg;
 }
 
-function niceTicks(a: number, b: number): number[] {
+/** Approximate width of a tick label in the plot's units (10px tick font). */
+export function labelWidth(text: string): number {
+  return text.length * 6.2;
+}
+
+/**
+ * Round tick values from a to b, at most `max` of them: steps of 1, 2, 2.5 or
+ * 5 times a power of ten.
+ */
+export function niceTicks(a: number, b: number, max = 6): number[] {
   const span = b - a;
-  const step = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].find((s) => span / s <= 6) ?? 10;
+  if (!(span > 0) || !Number.isFinite(span)) return [a];
+  const raw = span / Math.max(1, max - 1);
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw * (1 - 1e-9)) ?? 10 * p;
   const out: number[] = [];
-  for (let x = Math.ceil(a / step) * step; x <= b + 1e-9; x += step) out.push(Math.round(x * 1000) / 1000);
+  const digits = Math.max(0, -Math.floor(Math.log10(step)) + 2);
+  for (let x = Math.ceil(a / step - 1e-9) * step; x <= b + step * 1e-9; x += step) out.push(Number(x.toFixed(digits)));
   return out;
 }
 
-const fmtTick = (v: number) => (Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : v.toFixed(Math.abs(v) < 0.1 ? 2 : 1)).replace('-', '−');
+/**
+ * Ticks for an axis `length` units long whose labels never overlap: the
+ * longer the labels, the fewer the ticks (at least a label's width plus a
+ * gap between neighbours).
+ */
+export function axisTicks(a: number, b: number, length: number): number[] {
+  for (let max = 12; max > 2; max--) {
+    const ticks = niceTicks(a, b, max);
+    const widest = Math.max(...ticks.map((t) => labelWidth(fmtTick(t))));
+    const spacing = ticks.length > 1 ? length / ((b - a) / (ticks[1] - ticks[0])) : length;
+    if (spacing >= widest + 12) return ticks;
+  }
+  return niceTicks(a, b, 2);
+}
+
+export const fmtTick = (v: number) => (Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : String(Number(v.toFixed(2)))).replace('-', '−');
