@@ -11,6 +11,11 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.23.0 · 2026-12-03 · Plant DNA
+- Swarm Pilot plants now have DNA: four genes that each trade one strength for another (tough or fast-growing, dense shelter or tall reach, rich fruit or many blooms, deep roots or far-flying seeds), a food colour, and traits.
+- Traits: thorns kill red dots but scratch you and keep flyers away, glowing blooms draw flyers and red, toxic branches burst into poison when they break, you can slip through hollow stems, and regrowing plants heal broken branches. Every trait slows growth.
+- Seeds inherit from both parent plants with small mutations, so pollinating breeds new plants. Swim next to a plant to see its DNA.
+
 ## 0.22.0 · 2026-12-03 · Evolution tree
 - Swarm Pilot: upgrades are now an evolution tree (press T). Spend nectar to mutate your cell in five directions: Motion, Feeding, Defence, Spores and Flock.
 - New mutations: cilia for sharp turns and sideways moves, a bigger mouth, attractor bait (B), a repulsor membrane, camouflage (C), regrowing shield, chain shot, pheromone so flocks follow you, and an escort flock that pushes red away.

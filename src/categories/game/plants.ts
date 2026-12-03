@@ -1,6 +1,7 @@
 import { rng } from '../../lib/rng';
 import { parseRules, Rule } from '../hypergraph/model';
 import { AMMO, FOOD, TICKS_PER_SECOND, WOOD } from './world';
+import { cross, DNA, express, Expressed, randomDNA } from './dna';
 
 /**
  * Plants: small hypergraphs rewritten by a Wolfram-model rule, rooted at a point
@@ -62,6 +63,13 @@ export const PLANT = {
   /** Chance a pollination also drops a seed, and how far (world widths) it drifts before rooting. */
   seedChance: 0.5,
   seedDrift: [0.05, 0.12] as [number, number],
+  /** Seconds before a broken edge of a regrowing plant comes back. */
+  regrowTime: 20,
+  /** Radius (world widths) of the poison a toxic branch bursts into when it breaks. */
+  poisonRadius: 0.012,
+  /** Health a thorny branch scratches off your cell per touch, and the pause between scratches (s). */
+  thornScratch: 3,
+  thornPause: 0.5,
   /** Plants per map at most (GPU slots). */
   maxPlants: 9,
   /** A tip blooms after this fraction of `hunger` of fresh contact, only while danger is below `calm`. */
@@ -116,6 +124,13 @@ export interface Plant {
   /** Nectar: grown only by pollination; the cell collects it to buy upgrades. */
   nectar: boolean[];
   pollinations: number;
+  /** Genes and what they mean in numbers. */
+  dna: DNA;
+  gx: Expressed;
+  /** Broken edges waiting to regrow (plants with the regrow trait). */
+  scars: { e: number[]; at: number }[];
+  /** Spots where toxic branches broke since the last check: they burst into poison. */
+  poison: { x: number; y: number }[];
   /** Layout energy: >0 while springs are still settling. */
   heat: number;
 }
@@ -127,27 +142,30 @@ export function makePlants(seed: number, r: number, count?: number): Plant[] {
   const rand = rng((seed ^ 0x9147a) >>> 0);
   const n = count ?? 5 + Math.floor(rand() * 4);
   const out: Plant[] = [];
+  // DNA comes from its own stream, so the layout stream above stays as it was.
+  const genes = rng((seed ^ 0xd7a5e) >>> 0);
   for (let p = 0; p < n; p++) {
     const species = Math.floor(rand() * PLANT_RULES.length);
     const feed = [2, 3, 4][Math.floor(rand() * 3)];
     const rootX = rand(), rootY = rand();
     const own = rng(Math.floor(rand() * 2 ** 31));
-    const plant = newPlant(p, species, feed, rootX, rootY, own, r, 0);
+    const plant = newPlant(p, species, randomDNA(genes, feed), rootX, rootY, own, r, 0);
     // A seedling: a few growth events before the map starts.
     const sprout = 6 + Math.floor(rand() * 10);
     for (let g = 0; g < sprout; g++) grow(plant, plant.ids[Math.floor(plant.rand() * plant.ids.length)], 0, r, true);
     relax(plant, r, 400);
-    plant.limit = plant.ids.length + PLANT.ownGrowth;
+    plant.limit = plant.ids.length + Math.max(6, PLANT.ownGrowth + plant.gx.ownGrowth);
     out.push(plant);
   }
   return out;
 }
 
-function newPlant(id: number, species: number, feed: number, rootX: number, rootY: number, rand: () => number, r: number, tick: number): Plant {
+function newPlant(id: number, species: number, dna: DNA, rootX: number, rootY: number, rand: () => number, r: number, tick: number): Plant {
   const def = PLANT_RULES[species];
+  const feed = dna.feed;
   const plant: Plant = {
     id, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], freed: [], vborn: [], bloom: [], nectar: [],
-    feed, root: 0, rootX, rootY, nextId: 0, rand, lastTouch: [], growthEvents: 0, heat: 1, species, limit: PLANT.cap, pollinations: 0,
+    feed, root: 0, rootX, rootY, nextId: 0, rand, lastTouch: [], growthEvents: 0, heat: 1, species, limit: PLANT.cap, pollinations: 0, dna, gx: express(dna), scars: [], poison: [],
   };
   for (const e of def.init) addEdge(plant, e.slice(), tick, r);
   plant.nextId = Math.max(...def.init.flat()) + 1;
@@ -167,20 +185,20 @@ function addVertex(p: Plant, id: number, near: number[], r: number, tick: number
     for (const v of known) { const j = p.slot.get(v)!; sx += wrapd(p.xs[j] - p.rootX); sy += wrapd(p.ys[j] - p.rootY); }
     sx /= known.length; sy /= known.length;
     const len = Math.hypot(sx, sy);
-    const step = PLANT.spacing * r;
+    const step = PLANT.spacing * p.gx.spacing * r;
     // Direction: away from the root, turned by up to ±46°; any direction next to the root itself.
     const base = len > 1e-9 ? Math.atan2(sy, sx) + (p.rand() - 0.5) * 1.6 : p.rand() * Math.PI * 2;
     x = p.rootX + sx + Math.cos(base) * step;
     y = p.rootY + sy + Math.sin(base) * step;
   } else if (p.ids.length > 1) {
     const b = p.rand() * Math.PI * 2;
-    x += Math.cos(b) * PLANT.spacing * r; y += Math.sin(b) * PLANT.spacing * r;
+    x += Math.cos(b) * PLANT.spacing * p.gx.spacing * r; y += Math.sin(b) * PLANT.spacing * p.gx.spacing * r;
   }
   p.xs.push(wrap(x)); p.ys.push(wrap(y)); p.vx.push(0); p.vy.push(0);
   const roll = p.rand();
   p.colour.push(s === 0 ? WOOD : roll < PLANT.fruit ? FOOD : roll < PLANT.fruit + PLANT.pod ? AMMO : WOOD);
   p.lastTouch.push(0);
-  p.anchored.push(s === 0 || p.rand() < PLANT.anchorChance);
+  p.anchored.push(s === 0 || p.rand() < PLANT.anchorChance * p.gx.anchorChance);
   p.freed.push(false);
   p.bloom.push(false);
   p.nectar.push(false);
@@ -192,7 +210,7 @@ function addEdge(p: Plant, e: number[], tick: number, r: number): void {
   p.edges.push(e);
   p.born.push(tick);
   p.eslot.push(p.freeSlots.pop() ?? -1);
-  p.ehp.push(PLANT.edgeHp);
+  p.ehp.push(PLANT.edgeHp * p.gx.edgeHp);
 }
 
 /** Removes edges by index, giving their collision slots back. */
@@ -203,6 +221,19 @@ function dropEdges(p: Plant, drop: (i: number) => boolean): void {
   p.born = p.born.filter((_, i) => keep[i]);
   p.eslot = p.eslot.filter((_, i) => keep[i]);
   p.ehp = p.ehp.filter((_, i) => keep[i]);
+}
+
+/** Edges broken by damage: toxic plants leave poison where they break, regrowing ones remember them. */
+function breakEdges(p: Plant, drop: (i: number) => boolean, tick: number): void {
+  p.edges.forEach((e, i) => {
+    if (!drop(i)) return;
+    if (p.dna.toxic) {
+      const ends = edgeEnds(p, i);
+      if (ends) p.poison.push({ x: wrap((ends[0] + ends[2]) / 2), y: wrap((ends[1] + ends[3]) / 2) });
+    }
+    if (p.dna.regrow) p.scars.push({ e: e.slice(), at: tick });
+  });
+  dropEdges(p, drop);
 }
 
 /**
@@ -265,7 +296,7 @@ function countFresh(rule: Rule): number {
 
 /** Spring layout in world units: edges pull to the rest length, nearby vertices push apart, the root stays put. */
 export function relax(p: Plant, r: number, iterations: number): void {
-  const L = PLANT.spacing * r;
+  const L = PLANT.spacing * p.gx.spacing * r;
   const n = p.ids.length;
   for (let it = 0; it < iterations; it++) {
     const fx = new Float64Array(n), fy = new Float64Array(n);
@@ -313,6 +344,14 @@ export function relax(p: Plant, r: number, iterations: number): void {
 export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: number, r: number, calm = true): number {
   let grew = 0;
   for (const p of plants) {
+    // Regrowth: broken edges come back after a while if both ends are still part of the plant.
+    if (p.scars.length) {
+      const due = p.scars.filter((sc) => tick - sc.at >= PLANT.regrowTime * TICKS_PER_SECOND);
+      p.scars = p.scars.filter((sc) => tick - sc.at < PLANT.regrowTime * TICKS_PER_SECOND);
+      for (const sc of due) {
+        if (sc.e.every((v) => p.slot.has(v) && !p.freed[p.slot.get(v)!])) { addEdge(p, sc.e, tick, r); p.growthEvents++; }
+      }
+    }
     const deg = degrees(p);
     let blooms = p.bloom.reduce((a, b) => a + (b ? 1 : 0), 0);
     for (let s = 0; s < p.ids.length; s++) {
@@ -325,8 +364,8 @@ export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: nu
         p.cutAt.delete(s);
       }
       // Well-fed tips flower, but only in calm weather.
-      if (calm && !p.bloom[s] && blooms < PLANT.maxBlooms && deg[s] === 1 && total - p.lastTouch[s] >= PLANT.hunger * PLANT.bloomFeed) { p.bloom[s] = true; blooms++; p.growthEvents++; }
-      if (total - p.lastTouch[s] < PLANT.hunger) continue;
+      if (calm && !p.bloom[s] && blooms < p.gx.maxBlooms && deg[s] === 1 && total - p.lastTouch[s] >= PLANT.hunger * p.gx.hunger * PLANT.bloomFeed) { p.bloom[s] = true; blooms++; p.growthEvents++; }
+      if (total - p.lastTouch[s] < PLANT.hunger * p.gx.hunger) continue;
       p.lastTouch[s] = total;
       if (grow(p, p.ids[s], tick, r)) grew++;
     }
@@ -388,7 +427,7 @@ export function damagePlants(plants: Plant[], wear: (p: Plant, slot: number) => 
     });
     if (!any) continue;
     const before = p.edges.length;
-    dropEdges(p, (i) => p.ehp[i] <= 0);
+    breakEdges(p, (i) => p.ehp[i] <= 0, tick);
     broken += before - p.edges.length;
     markCutOff(p, tick);
     p.heat = Math.max(p.heat, 0.01);
@@ -429,7 +468,7 @@ export function closeBlooms(p: Plant): boolean {
  * the plant may grow further, grows a few times right there (often fruit), and may drop a seed,
  * which is returned as a new plant with id `seedId` (or null). Seeded by the plant's own random stream.
  */
-export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: number | null): Plant | null {
+export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: number | null, mate: Plant | null = null): Plant | null {
   if (p.freed[s]) return null;
   p.pollinations++;
   p.limit = Math.min(PLANT.cap, p.limit + PLANT.pollenGrowth);
@@ -440,18 +479,21 @@ export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: 
     // Grow at the vertex if the rule matches there, else at its neighbours (a tip often can't match on its own).
     const near = [v, ...new Set(p.edges.filter((e) => e.includes(v)).flat())];
     if (!near.some((u) => grow(p, u, tick, r, true))) break;
-    for (let n = before; n < p.ids.length; n++) if (p.rand() < PLANT.burstFruit) p.colour[n] = FOOD;
+    for (let n = before; n < p.ids.length; n++) if (p.rand() < p.gx.burstFruit) p.colour[n] = FOOD;
   }
-  // Every pollination grows one drop of nectar on the new growth.
-  if (p.ids.length > first) { p.nectar[first] = true; p.colour[first] = FOOD; }
+  // Every pollination grows nectar on the new growth: two drops on plants bred for rich fruit.
+  for (let k = 0; k < p.gx.nectarDrops && first + k < p.ids.length; k++) { p.nectar[first + k] = true; p.colour[first + k] = FOOD; }
   p.bloom[s] = false;
   if (seedId === null || p.rand() > PLANT.seedChance) return null;
   const a = p.rand() * Math.PI * 2;
-  const d = PLANT.seedDrift[0] + p.rand() * (PLANT.seedDrift[1] - PLANT.seedDrift[0]);
-  const seed = newPlant(seedId, p.species, p.feed, wrap(p.xs[s] + Math.cos(a) * d), wrap(p.ys[s] + Math.sin(a) * d), rng(Math.floor(p.rand() * 2 ** 31)), r, tick);
-  grow(seed, seed.ids[0], tick, r, true);
+  const d = (PLANT.seedDrift[0] + p.rand() * (PLANT.seedDrift[1] - PLANT.seedDrift[0])) * p.gx.seedDrift;
+  const seedRand = rng(Math.floor(p.rand() * 2 ** 31));
+  // The seed's DNA mixes both parents (or copies this plant, mutated, if the pollen's source is unknown).
+  const dna = cross(p.dna, (mate ?? p).dna, seedRand);
+  const seed = newPlant(seedId, p.species, dna, wrap(p.xs[s] + Math.cos(a) * d), wrap(p.ys[s] + Math.sin(a) * d), seedRand, r, tick);
+  for (let k = 0; k < p.gx.seedSprout; k++) grow(seed, seed.ids[Math.floor(seed.rand() * seed.ids.length)], tick, r, true);
   relax(seed, r, 200);
-  seed.limit = seed.ids.length + PLANT.ownGrowth;
+  seed.limit = seed.ids.length + Math.max(6, PLANT.ownGrowth + seed.gx.ownGrowth);
   return seed;
 }
 
@@ -489,7 +531,7 @@ export function releaseOrphans(p: Plant): { x: number; y: number; colour: number
 export function hitEdge(p: Plant, i: number, damage: number, tick: number): boolean {
   p.ehp[i] -= damage;
   if (p.ehp[i] > 0) return false;
-  dropEdges(p, (k) => k === i);
+  breakEdges(p, (k) => k === i, tick);
   markCutOff(p, tick);
   p.heat = Math.max(p.heat, 0.01);
   return true;
