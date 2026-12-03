@@ -1,7 +1,7 @@
 import { DT, frictionFactor, gridSize, Particles, PALETTE } from '../particles/model';
 import { tileCounts } from '../particles/gpu';
 import { AMMO, FLYER, FOOD, HAZARD, K_ALL, MAX_BULLETS, SHIP, TICKS_PER_SECOND, WorldSpec } from './world';
-import { PATCH_W, SLIME, SLIME_CELLS, SLIME_FOOD } from './slime';
+import { MOLD, MOLD_STAMP, MOLD_STAMP_W, PATCH_W, SLIME, SLIME_CELLS, SLIME_FOOD } from './slime';
 
 /**
  * The Particle Life GPU step from ../particles/gpu.ts, extended for the game:
@@ -107,7 +107,11 @@ const C_SLIME_PATCH = C_SLIME_ORIGIN + 2;
 const C_SLIME_KILLS = C_SLIME_PATCH + PATCH_W * PATCH_W;
 const C_SLIME_FLYERS = C_SLIME_KILLS + 1;
 const C_SLIME_DOTS = C_SLIME_FLYERS + 1;
-const COUNTERS = C_SLIME_DOTS + 1;
+/** Then the mold: its patch around the cell (f32 bits), and per final tick the number of mold wall cells summed, and the number of those ticks. */
+const C_MOLD_PATCH = C_SLIME_DOTS + 1;
+const C_MOLD_CELLS = C_MOLD_PATCH + PATCH_W * PATCH_W;
+const C_MOLD_TICKS = C_MOLD_CELLS + 1;
+const COUNTERS = C_MOLD_TICKS + 1;
 /**
  * The slime's per-cell atomics live in the counts buffer after the two binning grids: trail deposits by
  * agents, scent left by flyers, red-dot hits and food dots absorbed. The starts buffer holds, at the same
@@ -117,7 +121,7 @@ const SB = 2 * (MAX_CELLS + 1);
 const S_DEP = SB, S_SCENT = SB + SLIME_CELLS, S_DMG = SB + 2 * SLIME_CELLS, S_FEED = SB + 3 * SLIME_CELLS;
 export const MAX_AGENTS = SLIME.maxAgents;
 /** What the slime needs each frame: the convolution's weight (fraction kept), live agents, and the scent the cell leaves (0 when hidden). */
-export interface SlimeFrame { keep: number; agents: number; shipScent: number }
+export interface SlimeFrame { keep: number; agents: number; shipScent: number; moldCentre: number }
 /** Slots in the header: pollen picked up from blooms, and pollen loads red particles knocked off. */
 const C_PICKUP = 5;
 const C_STOLEN = 6;
@@ -174,7 +178,8 @@ struct Game {
   limits: vec4f,    // top particle speed (velocity units; 0 = none), mouth radius, repulsor strength, escort (1/0)
   abil: vec4f,      // camouflage (1/0), bait strength (0 = none), bait x, y
   life: vec4f,      // flyer energy: hungry below, lays eggs above, egg cost, red bite per step
-  slime: vec4f,     // fraction of trail kept per tick, live agents, the cell's scent per tick, slime on (1/0)
+  slime: vec4f,     // fraction of trail kept per tick, live agents, the cell's scent per tick, slime and mold on (1/0)
+  mold: vec4f,      // the mold kernel's centre weight (the seasons move it), unused × 3
   bprev: array<vec4f, ${MAX_BULLETS / 2}>, // where each bullet was a frame ago (two bullets per entry), so fast bullets can't skip a vein
 };
 fn wrapd(d: vec2f) -> vec2f { return d - round(d); }
@@ -210,11 +215,16 @@ fn cellXY(p: vec2f) -> vec2u {
   return vec2u(min(u32(p.x * gf), P.g - 1u), min(u32(p.y * gf), P.g - 1u));
 }
 fn cellOf(p: vec2f) -> u32 { let c = cellXY(p); return c.x * P.g + c.y; }
-/** The slime's trail at a point, as of the last even slime tick: above SLIME.wall it is a wall. */
-fn slimeAt(p: vec2f) -> f32 {
-  if (G.slime.w < 0.5) { return 0.0; }
-  return bitcast<f32>(starts[${SB}u + slimeCell(p)]);
+/**
+ * Walls at a point, as of the last even slime tick: x is the slime's trail and y the mold, each as a
+ * multiple of its wall level (above 1 is a wall). They are packed as two 16-bit numbers.
+ */
+fn wallsAt(p: vec2f) -> vec2f {
+  if (G.slime.w < 0.5) { return vec2f(0.0); }
+  let w = starts[${SB}u + slimeCell(p)];
+  return vec2f(f32(w & 0xffffu), f32(w >> 16u)) / 4096.0;
 }
+fn solidAt(p: vec2f) -> bool { let w = wallsAt(p); return max(w.x, w.y) > 1.0; }
 
 @compute @workgroup_size(256) fn clear(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < P.cells) { atomicStore(&counts[id.x], 0u); atomicStore(&counts[${EOFF}u + id.x], 0u); }
@@ -475,11 +485,17 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
   // The slime: flyers leave scent for it to follow, and one that flies into a vein is eaten.
   if (G.slime.w > 0.5) {
     atomicAdd(&counts[${S_SCENT}u + slimeCell(me.xy)], 1u);
-    if (slimeAt(x) > ${SLIME.wall.toFixed(1)}) {
+    let wl = wallsAt(x);
+    if (wl.x > 1.0) {
       atomicStore(&C[${C_ENERGY}u + fi], 0u);
       TA[P.n + j] = ${EMPTY}u;
       atomicAdd(&C[${C_DIED}u], 1u);
       atomicAdd(&C[${C_SLIME_FLYERS}u], 1u);
+      return;
+    }
+    // Mold strands are only walls: the flyer turns back.
+    if (wl.y > 1.0 && wallsAt(me.xy).y <= 1.0) {
+      A[P.n + j] = vec4f(me.xy, -cr.zw);
       return;
     }
   }
@@ -576,7 +592,7 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
     let path = wrapd(bl.xy - prevp);
     for (var k = 0u; k <= 8u; k++) {
       let p = fract(prevp + path * (f32(k) / 8.0));
-      if (slimeAt(p) > ${SLIME.wall.toFixed(1)}) {
+      if (solidAt(p)) {
         if (atomicLoad(&C[slot]) < uid && atomicMax(&C[slot], uid) < uid) {
           atomicStore(&C[${C_BLAST}u + 2u * u32(bl.z)], bitcast<u32>(p.x));
           atomicStore(&C[${C_BLAST}u + 2u * u32(bl.z) + 1u], bitcast<u32>(p.y));
@@ -670,11 +686,11 @@ fn collide(x0: vec2f, stepIn: vec2f, vIn: vec2f, rho: f32, wear: bool) -> vec4f 
     var x = pi.xy + cr.xy;
     x = x - floor(x);
     x = select(x, vec2f(0.0), x >= vec2f(1.0));
-    // Slime veins are walls (a dot already inside one, because the slime grew over it, may leave).
-    if (slimeAt(x) > ${SLIME.wall.toFixed(1)} && slimeAt(pi.xy) <= ${SLIME.wall.toFixed(1)}) {
+    // Slime veins and mold strands are walls (a dot already inside one, because it grew over the dot, may leave).
+    if (solidAt(x) && !solidAt(pi.xy)) {
       let sc = slimeCell(x);
       if (ti == ${SLIME_FOOD}u) {
-        // The slime's food: absorbed, and the slime grows there.
+        // The slime's and the mold's food: absorbed, and they grow there.
         atomicAdd(&counts[${S_FEED}u + sc], 1u);
         atomicAdd(&C[${C_SLIME_DOTS}u], 1u);
         A[i] = vec4f(respawn(i), 0.0, 0.0);
@@ -745,42 +761,60 @@ const slimeDiffuse = (src: string, dst: string, last: boolean) => /* wgsl */ `
   let N = ${SLIME.size}u;
   if (id.x >= N || id.y >= N) { return; }
   let c = id.y * N + id.x;
+  let me = ${src}[c];
+  // Where the slime fed, the convolution keeps more of the trail for a while: a local growth spike.
+  let food0 = me.z;
   var t = 0.0;
   var sc = 0.0;
+  // The mold's convolution: corners, edges and a centre weight that the seasons (and food) move.
+  var ms = 0.0;
+  var mavg = 0.0;
+  let centre = G.mold.x + ${f(MOLD.feedCentre)} * min(food0, 1.0);
   for (var oy = 0u; oy < 3u; oy++) {
     for (var ox = 0u; ox < 3u; ox++) {
       let v = ${src}[((id.y + oy + N - 1u) % N) * N + (id.x + ox + N - 1u) % N];
       t += v.x; sc += v.y;
+      let side = u32(ox != 1u) + u32(oy != 1u);
+      mavg += v.w / 9.0;
+      ms += v.w * select(select(${f(MOLD.edge)}, ${f(MOLD.corner)}, side == 2u), centre, side == 0u);
     }
   }
-  let me = ${src}[c];
+  var m = 1.0 - 1.0 / (0.89 * ms * ms + 1.0);
   let dep = atomicExchange(&counts[${S_DEP}u + c], 0u);
   let smell = atomicExchange(&counts[${S_SCENT}u + c], 0u);
   let hits = atomicExchange(&counts[${S_DMG}u + c], 0u);
   let fed = atomicExchange(&counts[${S_FEED}u + c], 0u);
-  // Where the slime fed, the convolution keeps more of the trail for a while: a local growth spike.
   let food = min(me.z * ${f(SLIME.feedFade)} + f32(fed), 4.0);
   let keep = min(G.slime.x + ${f(SLIME.feedKeep)} * min(food, 1.0), 0.985);
   t = t / 9.0 * keep + f32(dep) * ${f(SLIME.deposit)} - f32(hits) * ${f(SLIME.redWear)};
+  m -= f32(hits) * ${f(MOLD.redWear)};
   sc = sc / 9.0 * ${f(SLIME.scentKeep)} + f32(smell) * ${f(SLIME.flyerScent)};
   let p = (vec2f(id.xy) + 0.5) / f32(N);
   let ship = slimeCell(G.ship.xy);
   if (c == ship && G.misc.w > 0.5) { sc += G.slime.z; }
   for (var q = 0u; q < ${MAX_BLASTS}u; q++) {
     let bz = G.blasts[q];
-    if (bz.z > 0.0 && length(wrapd(bz.xy - p)) < bz.z * ${f(SLIME.blastScale)}) { t = 0.0; }
+    if (bz.z > 0.0 && length(wrapd(bz.xy - p)) < bz.z * ${f(SLIME.blastScale)}) { t = 0.0; m = 0.0; }
   }
   t = clamp(t, 0.0, ${f(SLIME.cap)});
-  ${dst}[c] = vec4f(t, min(sc, 1000.0), food, 0.0);
+  m = clamp(m, 0.0, 1.0);
+  ${dst}[c] = vec4f(t, min(sc, 1000.0), food, m);
   ${last ? `
-  starts[${SB}u + c] = bitcast<u32>(t);
+  let wt = u32(min(t / ${f(SLIME.wall)}, 15.0) * 4096.0);
+  // The rule's strands are a fine checkerboard of cells, so walls go by the average around a cell.
+  let wm = u32(min(mavg / ${f(MOLD.wall)}, 15.0) * 4096.0);
+  starts[${SB}u + c] = wt | (wm << 16u);
+  if (mavg > ${f(MOLD.wall)}) { atomicAdd(&C[${C_MOLD_CELLS}u], 1u); }
+  if (c == 0u) { atomicAdd(&C[${C_MOLD_TICKS}u], 1u); }
   // The patch around the cell, for its collisions on the CPU.
   let o = vec2i(i32(ship % N), i32(ship / N));
   var d = vec2i(id.xy) - o;
   let n = i32(N);
   d = d - n * vec2i(round(vec2f(d) / f32(n)));
   if (abs(d.x) <= ${SLIME.patch} && abs(d.y) <= ${SLIME.patch}) {
-    atomicStore(&C[${C_SLIME_PATCH}u + u32((d.y + ${SLIME.patch}) * ${PATCH_W} + d.x + ${SLIME.patch})], bitcast<u32>(t));
+    let k = u32((d.y + ${SLIME.patch}) * ${PATCH_W} + d.x + ${SLIME.patch});
+    atomicStore(&C[${C_SLIME_PATCH}u + k], bitcast<u32>(t));
+    atomicStore(&C[${C_MOLD_PATCH}u + k], bitcast<u32>(mavg));
     if (d.x == 0 && d.y == 0) { atomicStore(&C[${C_SLIME_ORIGIN}u], u32(o.x)); atomicStore(&C[${C_SLIME_ORIGIN}u + 1u], u32(o.y)); }
   }` : ''}
 }`;
@@ -809,9 +843,9 @@ struct SV { centre: vec2f, scale: vec2f, res: vec2f, pad: vec2f };
   var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
   return vec4f(p[vi], 0.0, 1.0);
 }
-fn trail(c: vec2i) -> f32 {
+fn cellAt(c: vec2i) -> vec4f {
   let n = ${SLIME.size};
-  return fa[u32(((c.y % n) + n) % n * n + ((c.x % n) + n) % n)].x;
+  return fa[u32(((c.y % n) + n) % n * n + ((c.x % n) + n) % n)];
 }
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let ndc = vec2f(pos.x / V.res.x * 2.0 - 1.0, 1.0 - pos.y / V.res.y * 2.0);
@@ -820,14 +854,31 @@ fn trail(c: vec2i) -> f32 {
   let g = (w - floor(w)) * f32(${SLIME.size}) - 0.5;
   let c = vec2i(floor(g));
   let t = fract(g);
-  let v = mix(mix(trail(c), trail(c + vec2i(1, 0)), t.x), mix(trail(c + vec2i(0, 1)), trail(c + vec2i(1, 1)), t.x), t.y);
+  let q = mix(mix(cellAt(c), cellAt(c + vec2i(1, 0)), t.x), mix(cellAt(c + vec2i(0, 1)), cellAt(c + vec2i(1, 1)), t.x), t.y);
+  let v = q.x;
+  // Mold is drawn smoothed (its cells form a fine checkerboard): the mean of a 4×4 block, sampled bilinearly.
+  var mb = 0.0;
+  for (var oy = -1; oy <= 2; oy++) {
+    for (var ox = -1; ox <= 2; ox++) {
+      let wx = select(select(1.0 - t.x, 1.0, ox == 0 || ox == 1), t.x, ox == 2);
+      let wy = select(select(1.0 - t.y, 1.0, oy == 0 || oy == 1), t.y, oy == 2);
+      mb += cellAt(c + vec2i(ox, oy)).w * wx * wy;
+    }
+  }
+  mb = mb / 9.0;
   let wall = ${f(SLIME.wall)};
   let haze = smoothstep(0.0, wall * 0.5, v) * 0.25;
   let solid = smoothstep(wall * 0.8, wall * 1.2, v);
   let a = max(haze, solid * 0.85);
-  if (a <= 0.003) { discard; }
+  // Mold: dark moss strands with a faint fuzz around them.
+  let mw = ${f(MOLD.wall)};
+  let ma = max(smoothstep(0.0, mw, mb) * 0.3, smoothstep(mw * 0.85, mw * 1.15, mb) * 0.8);
+  if (max(a, ma) <= 0.003) { discard; }
   let col = mix(vec3f(0.85, 0.75, 0.45), vec3f(1.0, 0.93, 0.7), solid);
-  return vec4f(col * a, a);
+  let moss = vec3f(0.42, 0.55, 0.26);
+  // Premultiplied: slime over mold.
+  let rgb = col * a + moss * ma * (1.0 - a);
+  return vec4f(rgb, a + ma * (1.0 - a));
 }
 `;
 
@@ -881,14 +932,14 @@ export interface Camera { cx: number; cy: number; zoom: number; dot: number }
 export interface GpuBullet { x: number; y: number; slot: number; uid: number; px?: number; py?: number }
 /** `spent[slot]` is the uid of the last bullet fired from that slot that has hit something; `touch[s]` is the contact total of plant vertex slot s. */
 /** `epoch` counts world loads: a read taken before the latest `load` carries an older epoch and must be ignored. */
-export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; energy: Uint32Array; eggs: Uint32Array; died: number; thorned: number; pollenSrc: Uint32Array; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array; slimeOrigin: [number, number]; slimePatch: Float32Array; slimeKills: number; slimeFlyers: number; slimeDots: number }
+export interface Counters { epoch: number; bites: number; food: number; ammo: number; kills: number; tick: number; spent: number[]; touch: Uint32Array; push: Int32Array; wear: Uint32Array; spawned: number[]; capped: number; energy: Uint32Array; eggs: Uint32Array; died: number; thorned: number; pollenSrc: Uint32Array; chained: number; chain: { x: number; y: number; left: number }[]; blast: Float32Array; delivered: number; pickups: number; stolen: number; pollen: Uint32Array; slimeOrigin: [number, number]; slimePatch: Float32Array; slimeKills: number; slimeFlyers: number; slimeDots: number; moldPatch: Float32Array; moldCells: number; moldTicks: number }
 
 /** GPU time per stage, in milliseconds, from timestamp queries (one simulation step and one frame's drawing). */
 export interface StageTimes { binning: number; flock: number; forces: number; render: number }
 
 const STAGES = 4;
 /** Size of the Game uniform: 8 vec4 header fields, the arrays, then limits, abil, life, slime and the bullets' previous spots. */
-const GAME_BYTES = 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 4) + 16 * (MAX_BULLETS / 2);
+const GAME_BYTES = 16 * 8 + 16 * (MAX_BULLETS + MAX_SPAWNS + MAX_BLASTS + 5) + 16 * (MAX_BULLETS / 2);
 const VIEW_BYTES = 48 + 8 * 16;
 
 export class GameGpu {
@@ -1073,26 +1124,24 @@ export class GameGpu {
     this.slimeTicks = 0;
   }
 
-  /**
-   * Seeds a slime: agents into slots [0, agents.length / 4), and noisy trail (up to twice the wall level)
-   * in a disc of radius r around (x, y) in both copies of the map.
-   */
-  seedSlime(agents: Float32Array<ArrayBuffer>, x: number, y: number, r: number, rand: () => number): void {
-    const q = this.device.queue;
-    q.writeBuffer(this.agents, 0, agents);
-    const N = SLIME.size, R = Math.ceil(r * N), cx = Math.floor(x * N), cy = Math.floor(y * N);
-    for (let dy = -R; dy <= R; dy++) {
-      const gy = (((cy + dy) % N) + N) % N;
-      const half = Math.floor(Math.sqrt(Math.max(0, R * R - dy * dy)));
-      // One row of the disc, split where it wraps round the edge of the map.
-      for (let dx = -half; dx <= half;) {
-        const gx = (((cx + dx) % N) + N) % N;
-        const len = Math.min(half - dx + 1, N - gx);
-        const row = new Float32Array(len * 4);
-        for (let k = 0; k < len; k++) if (rand() < 0.5) row[k * 4] = rand() * SLIME.wall * 2;
-        q.writeBuffer(this.fieldA, (gy * N + gx) * 16, row);
-        q.writeBuffer(this.fieldB, (gy * N + gx) * 16, row);
-        dx += len;
+  /** Seeds a slime: its agents into slots [0, agents.length / 4). */
+  seedSlime(agents: Float32Array<ArrayBuffer>): void {
+    this.device.queue.writeBuffer(this.agents, 0, agents);
+  }
+
+  /** Stamps a patch of living mold (MOLD_STAMP) centred on (x, y), in both copies of the map, turned a quarter `turn` times. */
+  stampMold(x: number, y: number, turn = 0): void {
+    const q = this.device.queue, N = SLIME.size, W = MOLD_STAMP_W, h = W >> 1;
+    const cx = Math.floor(x * N), cy = Math.floor(y * N);
+    for (let sy = 0; sy < W; sy++) {
+      for (let sx = 0; sx < W; sx++) {
+        // Quarter turns keep the pattern alive (the rule's kernel is symmetric).
+        let ux = sx, uy = sy;
+        for (let k = 0; k < (turn & 3); k++) [ux, uy] = [W - 1 - uy, ux];
+        const gx = (((cx + ux - h) % N) + N) % N, gy = (((cy + uy - h) % N) + N) % N;
+        const v = new Float32Array([MOLD_STAMP[sy * W + sx]]);
+        q.writeBuffer(this.fieldA, (gy * N + gx) * 16 + 12, v);
+        q.writeBuffer(this.fieldB, (gy * N + gx) * 16 + 12, v);
       }
     }
   }
@@ -1149,9 +1198,10 @@ export class GameGpu {
     f.set([topSpeed > 0 ? topSpeed / (DT * TICKS_PER_SECOND) : 0, cell.mouth, cell.repulsor, cell.escort ? 1 : 0], l0);
     f.set([cell.camo ? 1 : 0, cell.bait ? SHIP.baitPull : 0, cell.bait?.x ?? 0, cell.bait?.y ?? 0], l0 + 4);
     f.set([LIFE.hungry, LIFE.breed, LIFE.egg, LIFE.bite], l0 + 8);
-    this.slimeOn = !!slime && slime.agents > 0;
+    this.slimeOn = !!slime;
     f.set([slime?.keep ?? 0, slime?.agents ?? 0, slime?.shipScent ?? 0, this.slimeOn ? 1 : 0], l0 + 12);
-    bullets.slice(0, MAX_BULLETS).forEach((b, i) => f.set([b.px ?? b.x, b.py ?? b.y], l0 + 16 + i * 2));
+    f.set([slime?.moldCentre ?? MOLD.centreStorm, 0, 0, 0], l0 + 16);
+    bullets.slice(0, MAX_BULLETS).forEach((b, i) => f.set([b.px ?? b.x, b.py ?? b.y], l0 + 20 + i * 2));
     this.device.queue.writeBuffer(this.game, 0, buf);
   }
 
@@ -1235,7 +1285,7 @@ export class GameGpu {
       await this.staging.mapAsync(GPUMapMode.READ);
       const c = new Uint32Array(this.staging.getMappedRange().slice(0));
       this.staging.unmap();
-      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], energy: c.subarray(C_ENERGY, C_ENERGY + MAX_FLYERS), eggs: c.subarray(C_EGGS, C_EGGS + MAX_STATIC), died: c[C_DIED], thorned: c[C_THORN], pollenSrc: c.subarray(C_POLLEN_SRC, C_POLLEN_SRC + MAX_STATIC), chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)), slimeOrigin: [c[C_SLIME_ORIGIN], c[C_SLIME_ORIGIN + 1]], slimePatch: new Float32Array(c.buffer.slice(C_SLIME_PATCH * 4, (C_SLIME_PATCH + PATCH_W * PATCH_W) * 4)), slimeKills: c[C_SLIME_KILLS], slimeFlyers: c[C_SLIME_FLYERS], slimeDots: c[C_SLIME_DOTS] };
+      return { epoch, bites: c[0], food: c[1], ammo: c[2], kills: c[3], tick: c[C_TICK], spent: Array.from(c.subarray(C_HITS, C_HITS + MAX_BULLETS)), touch: c.subarray(C_TOUCH, C_TOUCH + MAX_STATIC), push: new Int32Array(c.buffer, C_PUSH * 4, 2 * MAX_STATIC), delivered: c[C_DELIVERED], capped: c[C_CAPPED], energy: c.subarray(C_ENERGY, C_ENERGY + MAX_FLYERS), eggs: c.subarray(C_EGGS, C_EGGS + MAX_STATIC), died: c[C_DIED], thorned: c[C_THORN], pollenSrc: c.subarray(C_POLLEN_SRC, C_POLLEN_SRC + MAX_STATIC), chained: c[C_CHAIN], chain: Array.from({ length: CHAIN_RING }, (_, k) => ({ x: new Float32Array(c.buffer, (C_CHAIN + 1 + 3 * k) * 4, 1)[0], y: new Float32Array(c.buffer, (C_CHAIN + 2 + 3 * k) * 4, 1)[0], left: c[C_CHAIN + 3 + 3 * k] })), blast: new Float32Array(c.buffer.slice(C_BLAST * 4, (C_BLAST + 2 * MAX_BULLETS) * 4)), pickups: c[C_PICKUP], stolen: c[C_STOLEN], pollen: c.subarray(C_POLLEN, C_POLLEN + MAX_STATIC), wear: c.subarray(C_EDGE, C_EDGE + MAX_EDGES), spawned: Array.from(c.subarray(C_SPAWN, C_SPAWN + MAX_SPAWNS)), slimeOrigin: [c[C_SLIME_ORIGIN], c[C_SLIME_ORIGIN + 1]], slimePatch: new Float32Array(c.buffer.slice(C_SLIME_PATCH * 4, (C_SLIME_PATCH + PATCH_W * PATCH_W) * 4)), slimeKills: c[C_SLIME_KILLS], slimeFlyers: c[C_SLIME_FLYERS], slimeDots: c[C_SLIME_DOTS], moldPatch: new Float32Array(c.buffer.slice(C_MOLD_PATCH * 4, (C_MOLD_PATCH + PATCH_W * PATCH_W) * 4)), moldCells: c[C_MOLD_CELLS], moldTicks: c[C_MOLD_TICKS] };
     } catch {
       return null;
     } finally {
