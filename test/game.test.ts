@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AMMO, applyContacts, Bullet, danger, startTick, FOOD, forcesAt, HAZARD, makeWorld, newShip, nextChange, SHIP, stepShip, TICKS_PER_SECOND } from '../src/categories/game/world';
+import { AMMO, applyContacts, buyUpgrade, shipStats, UPGRADE_COST, Bullet, danger, startTick, FOOD, forcesAt, HAZARD, makeWorld, newShip, nextChange, SHIP, stepShip, TICKS_PER_SECOND } from '../src/categories/game/world';
 
 const idle = { thrust: false, reverse: false, left: false, right: false, fire: false };
 
@@ -136,5 +136,20 @@ describe('counter resets', () => {
     expect(s.food).toBe(0);
     expect(s.ammo).toBeGreaterThanOrEqual(0);
     expect(s.kills).toBe(0);
+  });
+});
+
+describe('upgrades', () => {
+  it('cost nectar, stop at the top level and change the ship', () => {
+    const s = newShip(makeWorld(3));
+    expect(buyUpgrade(s, 0)).toBe(false);
+    s.nectar = 100;
+    const base = shipStats(s);
+    for (let k = 0; k < 3; k++) expect(buyUpgrade(s, 1)).toBe(true);
+    expect(buyUpgrade(s, 1)).toBe(false);
+    expect(s.nectar).toBe(100 - UPGRADE_COST.reduce((a, b) => a + b, 0));
+    expect(shipStats(s).maxHull).toBeGreaterThan(base.maxHull);
+    buyUpgrade(s, 0);
+    expect(shipStats(s).speed).toBeGreaterThan(base.speed);
   });
 });

@@ -1,6 +1,6 @@
 [package]
 name = "emergent-complexity"
-version = "0.20.1"
+version = "0.21.0"
 description = "Explorer for simple programs: cellular automata, spatial hypergraphs and more"
 edition = "2021"
 

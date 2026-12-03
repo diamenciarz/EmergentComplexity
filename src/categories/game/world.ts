@@ -168,6 +168,44 @@ export interface Ship {
   /** Ticks of invulnerability left (after launch). */
   shield: number;
   cooldown: number;
+  /** Nectar collected from pollinated plants, spent on upgrades. */
+  nectar: number;
+  /** Upgrade levels, indexed like UPGRADES. */
+  up: number[];
+}
+
+/** Ship upgrades, bought with nectar (keys 1–4). Each has MAX_LEVEL levels; level k costs UPGRADE_COST[k]. */
+export const UPGRADES = [
+  { key: 'flagellum', name: 'Flagellum', what: 'faster swimming' },
+  { key: 'membrane', name: 'Membrane', what: 'more health and shield' },
+  { key: 'blast', name: 'Spore burst', what: 'bigger blasts, more ammo' },
+  { key: 'regen', name: 'Regrowth', what: 'shield regrows over time' },
+] as const;
+export const MAX_LEVEL = 3;
+export const UPGRADE_COST = [2, 4, 7];
+
+/** The ship's numbers after upgrades. */
+export function shipStats(s: Pick<Ship, 'up'>) {
+  const [fl, mem, bl, re] = s.up;
+  return {
+    speed: 1 + 0.18 * fl,
+    maxHull: SHIP.maxHull + 25 * mem,
+    maxArmour: SHIP.maxArmour + 25 * mem,
+    maxAmmo: SHIP.maxAmmo + 20 * bl,
+    blast: SHIP.blastRadius * (1 + 0.45 * bl),
+    /** Shield points regrown per second (while the hull is full). */
+    regen: 1.5 * re,
+  };
+}
+
+/** Buys the next level of upgrade i if the ship has the nectar for it. Returns true if bought. */
+export function buyUpgrade(s: Ship, i: number): boolean {
+  const lvl = s.up[i];
+  if (lvl === undefined || lvl >= MAX_LEVEL || s.nectar < UPGRADE_COST[lvl]) return false;
+  s.nectar -= UPGRADE_COST[lvl];
+  s.up[i] = lvl + 1;
+  if (UPGRADES[i].key === 'membrane') s.hull += 25;
+  return true;
 }
 
 /**
@@ -215,11 +253,17 @@ export const SHIP = {
   bulletRadius: 0.006,
   fireDelay: 0.16,
   shieldTime: 3,
+  /** Radius of a bullet's blast (world widths): every red dot inside it is destroyed too. */
+  blastRadius: 0.01,
+  /** Fastest any dot may move, in world widths per second. The cell's top speed is about 0.13 (0.09 in swim mode); at 0.09 about half of all dots were held back, so the cap sits just above the cell. */
+  dotTopSpeed: 0.15,
+  /** How close the cell must come to a nectar vertex to collect it. */
+  nectarReach: 2.5,
 };
 
 export function newShip(w: WorldSpec): Ship {
   const r = rng((w.seed ^ 0xc0ffee) >>> 0);
-  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, armour: 0, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0 };
+  return { x: r(), y: r(), vx: 0, vy: 0, angle: -Math.PI / 2, hull: SHIP.maxHull, armour: 0, ammo: SHIP.startAmmo, food: 0, kills: 0, shield: SHIP.shieldTime * TICKS_PER_SECOND, cooldown: 0, nectar: 0, up: UPGRADES.map(() => 0) };
 }
 
 const wrap = (x: number) => x - Math.floor(x);
@@ -227,12 +271,13 @@ const wrap = (x: number) => x - Math.floor(x);
 /** Advances the ship and its bullets by one tick. Returns a bullet if one was fired. */
 export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, uid = 0): Bullet | null {
   const dt = 1 / TICKS_PER_SECOND;
+  const st = shipStats(s);
   if ((c.mode ?? 'steer') === 'swim') {
     // Move in screen directions (y points down); face the way you are going.
     const mx = (c.right ? 1 : 0) - (c.left ? 1 : 0), my = (c.reverse ? 1 : 0) - (c.thrust ? 1 : 0);
     const m = Math.hypot(mx, my);
     if (m > 0) {
-      s.vx += (mx / m) * SHIP.swim * dt; s.vy += (my / m) * SHIP.swim * dt;
+      s.vx += (mx / m) * SHIP.swim * st.speed * dt; s.vy += (my / m) * SHIP.swim * st.speed * dt;
       const target = Math.atan2(my, mx);
       let da = target - s.angle;
       da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI;
@@ -244,7 +289,7 @@ export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, 
     if (c.left) s.angle -= SHIP.turn * dt;
     if (c.right) s.angle += SHIP.turn * dt;
     const fx = Math.cos(s.angle), fy = Math.sin(s.angle);
-    const acc = (c.thrust ? SHIP.thrust : 0) - (c.reverse ? SHIP.reverse : 0);
+    const acc = ((c.thrust ? SHIP.thrust : 0) - (c.reverse ? SHIP.reverse : 0)) * st.speed;
     const side = (c.strafeRight ? SHIP.strafe : 0) - (c.strafeLeft ? SHIP.strafe : 0);
     s.vx += (fx * acc - fy * side) * dt; s.vy += (fy * acc + fx * side) * dt;
     // Traction: split velocity into forward and sideways parts and let the sideways part die quickly.
@@ -257,6 +302,7 @@ export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, 
   s.x = wrap(s.x + s.vx * dt); s.y = wrap(s.y + s.vy * dt);
   if (s.shield > 0) s.shield--;
   if (s.cooldown > 0) s.cooldown--;
+  if (st.regen > 0 && s.hull >= st.maxHull && s.hull > 0) s.armour = Math.min(st.maxArmour, s.armour + st.regen * dt);
 
   for (const b of bullets) { b.x = wrap(b.x + b.vx * dt); b.y = wrap(b.y + b.vy * dt); b.ttl--; }
   for (let i = bullets.length - 1; i >= 0; i--) if (bullets[i].ttl <= 0) bullets.splice(i, 1);
@@ -278,9 +324,10 @@ export function stepShip(s: Ship, c: Controls, bullets: Bullet[], slot: number, 
 
 /** Applies what the GPU reported since the last frame: particles eaten, bites taken, hazards shot. */
 export function applyContacts(s: Ship, d: { bites: number; food: number; ammo: number; kills: number }): void {
+  const st = shipStats(s);
   s.food = Math.max(0, s.food + d.food);
   s.kills = Math.max(0, s.kills + d.kills);
-  s.ammo = clamp(s.ammo + d.ammo * SHIP.ammoPerDot, 0, SHIP.maxAmmo);
+  s.ammo = clamp(s.ammo + d.ammo * SHIP.ammoPerDot, 0, st.maxAmmo);
   if (s.shield <= 0) {
     let dmg = d.bites * SHIP.bite;
     const absorbed = Math.min(s.armour, dmg);
@@ -289,9 +336,9 @@ export function applyContacts(s: Ship, d: { bites: number; food: number; ammo: n
   }
   // Food heals first; whatever healing isn't needed builds the shield.
   const heal = d.food * SHIP.repair;
-  const used = Math.min(heal, Math.max(0, SHIP.maxHull - s.hull));
-  s.hull = clamp(s.hull + used, 0, SHIP.maxHull);
-  if (heal > used) s.armour = Math.min(SHIP.maxArmour, s.armour + ((heal - used) / SHIP.repair) * SHIP.armourPerFood);
+  const used = Math.min(heal, Math.max(0, st.maxHull - s.hull));
+  s.hull = clamp(s.hull + used, 0, st.maxHull);
+  if (heal > used) s.armour = Math.min(st.maxArmour, s.armour + ((heal - used) / SHIP.repair) * SHIP.armourPerFood);
 }
 
 // ------------------------------------------------------------------- seeds

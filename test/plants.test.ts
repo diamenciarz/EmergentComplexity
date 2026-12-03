@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeBlooms, feedPlants, grow, hitEdge, makeFlyers, makePlants, PLANT, pollinate, pushPlant, releaseOrphans } from '../src/categories/game/plants';
+import { closeBlooms, collectNectar, feedPlants, grow, hitEdge, makeFlyers, makePlants, PLANT, pollinate, pushPlant, releaseOrphans } from '../src/categories/game/plants';
 import { forcesAt, K_ALL, makeWorld, TICKS_PER_SECOND, WOOD } from '../src/categories/game/world';
 
 const r = 0.0234;
@@ -131,5 +131,17 @@ describe('pollination', () => {
     expect(a.seed!.species).toBe(a.p.species);
     expect(a.seed!.edges.length).toBeGreaterThan(0);
     expect([b.seed!.rootX, b.p.ids.length]).toEqual([a.seed!.rootX, a.p.ids.length]);
+  });
+});
+
+describe('nectar', () => {
+  it('grows on pollination and is collected by touch', () => {
+    const p = makePlants(21, r)[0];
+    pollinate(p, 1, 100, r, null);
+    const s = p.nectar.indexOf(true);
+    expect(s).toBeGreaterThanOrEqual(0);
+    expect(collectNectar([p], p.xs[s] + 0.5, p.ys[s], 0.01)).toBe(0);
+    expect(collectNectar([p], p.xs[s], p.ys[s], 0.01)).toBe(1);
+    expect(p.nectar.some(Boolean)).toBe(false);
   });
 });

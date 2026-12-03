@@ -113,6 +113,8 @@ export interface Plant {
   limit: number;
   /** Flowering tips: flyers that brush one pick up its pollen. */
   bloom: boolean[];
+  /** Nectar: grown only by pollination; the cell collects it to buy upgrades. */
+  nectar: boolean[];
   pollinations: number;
   /** Layout energy: >0 while springs are still settling. */
   heat: number;
@@ -144,7 +146,7 @@ export function makePlants(seed: number, r: number, count?: number): Plant[] {
 function newPlant(id: number, species: number, feed: number, rootX: number, rootY: number, rand: () => number, r: number, tick: number): Plant {
   const def = PLANT_RULES[species];
   const plant: Plant = {
-    id, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], freed: [], vborn: [], bloom: [],
+    id, ruleName: def.name, rule: parseRules(def.rule)[0], edges: [], born: [], eslot: [], ehp: [], freeSlots: Array.from({ length: PLANT.edgeCap }, (_, i) => PLANT.edgeCap - 1 - i), cutAt: new Map(), slot: new Map(), ids: [], xs: [], ys: [], vx: [], vy: [], colour: [], anchored: [], freed: [], vborn: [], bloom: [], nectar: [],
     feed, root: 0, rootX, rootY, nextId: 0, rand, lastTouch: [], growthEvents: 0, heat: 1, species, limit: PLANT.cap, pollinations: 0,
   };
   for (const e of def.init) addEdge(plant, e.slice(), tick, r);
@@ -181,6 +183,7 @@ function addVertex(p: Plant, id: number, near: number[], r: number, tick: number
   p.anchored.push(s === 0 || p.rand() < PLANT.anchorChance);
   p.freed.push(false);
   p.bloom.push(false);
+  p.nectar.push(false);
   p.vborn.push(tick);
 }
 
@@ -431,6 +434,7 @@ export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: 
   p.pollinations++;
   p.limit = Math.min(PLANT.cap, p.limit + PLANT.pollenGrowth);
   const v = p.ids[s];
+  const first = p.ids.length;
   for (let k = 0; k < PLANT.burst; k++) {
     const before = p.ids.length;
     // Grow at the vertex if the rule matches there, else at its neighbours (a tip often can't match on its own).
@@ -438,6 +442,8 @@ export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: 
     if (!near.some((u) => grow(p, u, tick, r, true))) break;
     for (let n = before; n < p.ids.length; n++) if (p.rand() < PLANT.burstFruit) p.colour[n] = FOOD;
   }
+  // Every pollination grows one drop of nectar on the new growth.
+  if (p.ids.length > first) { p.nectar[first] = true; p.colour[first] = FOOD; }
   p.bloom[s] = false;
   if (seedId === null || p.rand() > PLANT.seedChance) return null;
   const a = p.rand() * Math.PI * 2;
@@ -447,6 +453,18 @@ export function pollinate(p: Plant, s: number, tick: number, r: number, seedId: 
   relax(seed, r, 200);
   seed.limit = seed.ids.length + PLANT.ownGrowth;
   return seed;
+}
+
+/** Collects every nectar drop within `reach` of (x, y). Returns how many. */
+export function collectNectar(plants: Plant[], x: number, y: number, reach: number): number {
+  let n = 0;
+  for (const p of plants) {
+    for (let s = 0; s < p.ids.length; s++) {
+      if (!p.nectar[s] || p.freed[s]) continue;
+      if (Math.hypot(wrapd(p.xs[s] - x), wrapd(p.ys[s] - y)) < reach) { p.nectar[s] = false; n++; }
+    }
+  }
+  return n;
 }
 
 /** A plant with every vertex gone. Its GPU slots can host a seed. */
@@ -459,6 +477,7 @@ export function releaseOrphans(p: Plant): { x: number; y: number; colour: number
     if (p.freed[s] || deg[s] > 0) continue;
     p.freed[s] = true;
     p.bloom[s] = false;
+    p.nectar[s] = false;
     p.anchored[s] = false;
     p.cutAt.delete(s);
     out.push({ x: p.xs[s], y: p.ys[s], colour: p.colour[s] === WOOD ? p.feed : p.colour[s] });

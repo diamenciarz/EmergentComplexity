@@ -6,11 +6,12 @@ import { getDevice } from '../../gpu/device';
 import { isDesktop } from '../../desktop/updater';
 import { setScreenFullscreen } from '../../ui/focus';
 import { css, DT, initParticles, PALETTE } from '../particles/model';
-import { Counters, EDGE, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
-import { closeBlooms, damagePlants, edgeEnds, feedPlants, hitEdge, isDead, makeFlyers, makePlants, Plant, PLANT, plantBounds, pollinate, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
+import { Blast, Counters, EDGE, MAX_BLASTS, EDGE_BASE, GameGpu, GpuBullet, MAX_FLYERS, MAX_SPAWNS, packExtra, PUSH_SCALE, SpawnRequest } from './gpu';
+import { closeBlooms, collectNectar, damagePlants, edgeEnds, feedPlants, hitEdge, isDead, makeFlyers, makePlants, Plant, PLANT, plantBounds, pollinate, pushPlant, relax, releaseOrphans, sweepEdges } from './plants';
 import {
   AMMO, applyContacts, Bullet, ControlMode, Controls, danger, FOOD, forcesAt, HAZARD, makeWorld, MAX_BULLETS, newShip, nextChange,
   seasonName, seedFromQuery, startTick, K_ALL, WOOD, FLYER, Ship, SHIP, stepShip, TICKS_PER_SECOND, WorldSpec,
+  buyUpgrade, MAX_LEVEL, shipStats, UPGRADE_COST, UPGRADES,
 } from './world';
 
 const BG: [number, number, number] = [0.025, 0.03, 0.045];
@@ -70,6 +71,12 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
   let spawnQueue: SpawnRequest[] = [];
   let nextSpawn = 1;
   let released = 0;
+  let capped = 0, capRate = 0;
+  let topSpeed: number = SHIP.dotTopSpeed;
+  // Bullet blasts: active ones go to the GPU for a few frames; booms are their rings on screen.
+  let blasts: (Blast & { frames: number })[] = [];
+  let booms: { x: number; y: number; r: number; t: number }[] = [];
+  let bought = { i: -1, t: 0 };
   let impacts = 0;
   let bounds: { x: number; y: number; r: number }[] = [];
 
@@ -161,6 +168,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     last = null;
     nextUid = 1;
     spawnSlots = new Array(MAX_SPAWNS).fill(null);
+    blasts = []; booms = [];
     spawnQueue = [];
     nextSpawn = 1;
     released = 0;
@@ -326,7 +334,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     forcesAt(world, tick, forces);
     const gb: GpuBullet[] = bullets.map((b) => ({ x: b.x, y: b.y, slot: b.id, uid: b.uid }));
     for (let i = 0; i < MAX_SPAWNS; i++) if (!spawnSlots[i] && spawnQueue.length) spawnSlots[i] = spawnQueue.shift()!;
-    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion(), spawnSlots);
+    gpu.setFrame(world, forces.matrix, forces.ship, ship.x, ship.y, alive, gb, exclusion(), spawnSlots, blasts, topSpeed);
+    blasts = blasts.filter((b) => --b.frames > 0);
   };
 
   /** Respawned particles go further away than the visible area, so nothing pops into view. */
@@ -357,6 +366,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     else if (k === 'p') { if (phase === 'playing') setPhase('paused'); else if (phase === 'paused') setPhase('playing'); }
     else if (k === 'r') void loadMap(seed);
     else if (k === 'n') void loadMap(randomSeed());
+    else if (k >= '1' && k <= String(UPGRADES.length)) { if (phase === 'playing' || phase === 'paused') { const i = Number(k) - 1; if (buyUpgrade(ship, i)) bought = { i, t: performance.now() }; } }
     else if (k === 'f') toggleFocus();
     else if (k === 'm') toggleMode();
     else if (k === '`' || e.key === 'F3') { e.preventDefault(); toggleDebug(); }
@@ -428,7 +438,8 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       `  pair checks      ${Math.round(pairChecks).toLocaleString()}  (${(pairChecks / n).toFixed(0)} per particle, ~${inReach.toFixed(0)} in reach)`,
       `  extra checks     ~${Math.round(n * 9 * (plantVerts() + gpu.flyers) / cells).toLocaleString()}  (${plantVerts()} plant vertices in ${plants.length} plants, ${gpu.flyers} flyers)`,
       `  bullet checks    ${(n * bullets.length).toLocaleString()}  (${bullets.length} bullets × every particle)`,
-      `  plant growth     ${growth} events, ${broken} edges broken, ${released} vertices freed, ${pickups} pollen picked up, ${stolen} lost to red, ${pollinations} pollinations, ${seeds} seeds, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
+      `  speed cap        ${(capRate * 100).toFixed(1)}% of particle steps held to ${topSpeed} world widths/s (SHIP.dotTopSpeed)`,
+      `  plant growth     ${growth} events, ${broken} edges broken, ${released} vertices freed, ${pickups} pollen picked up, ${stolen} lost to red, ${pollinations} pollinations, ${seeds} seeds, ${ship.nectar} nectar, ${impacts} red impacts (CPU: rule matching, layout, wear)`,
       `  edge collisions  swept segment tests against ${plants.reduce((a, p) => a + p.edges.length, 0)} edges for every particle and flyer`,
       `  ship checks      ${n.toLocaleString()}  (~${shipReach.toFixed(0)} particles inside its reach)`,
       `  season update    ${K_ALL * K_ALL} matrix entries uploaded per frame`,
@@ -449,6 +460,9 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     if (!last || last.epoch !== c.epoch) { last = c; return; }
     tendPlants(c.touch, c.push, last.push, c.wear, last.wear, c.pollen, last.pollen);
     pickups += Math.max(0, c.pickups - last.pickups);
+    const dt = c.tick - last.tick;
+    if (dt > 0) capRate = ease(capRate, (c.capped - last.capped) / (dt * world.n));
+    capped = c.capped;
     stolen += Math.max(0, c.stolen - last.stolen);
     const diff = (a: number, b: number) => Math.max(0, a - b);
     const d = { bites: diff(c.bites, last.bites), food: diff(c.food, last.food), ammo: diff(c.ammo, last.ammo), kills: diff(c.kills, last.kills) };
@@ -462,6 +476,15 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       }
     }
     // A bullet that destroyed something is used up.
+    // A bullet that hit a red dot bursts there: every red dot within the blast radius goes too.
+    const radius = shipStats(ship).blast;
+    for (const b of bullets) {
+      if (c.spent[b.id] < b.uid) continue;
+      const x = c.blast[2 * b.id], y = c.blast[2 * b.id + 1];
+      blasts.push({ x, y, radius, frames: 3 });
+      booms.push({ x, y, r: radius, t: performance.now() });
+    }
+    blasts = blasts.slice(-MAX_BLASTS);
     bullets = bullets.filter((b) => c.spent[b.id] < b.uid);
     // A spawn request is done once a particle answered it.
     spawnSlots = spawnSlots.map((q, i) => (q && c.spawned[i] >= q.uid ? null : q));
@@ -494,6 +517,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
             stepShip(ship, { thrust: false, reverse: false, left: false, right: false, fire: false }, bullets, 0);
           }
           collideWithPlants(x0, y0);
+          if (phase === 'playing') ship.nectar += collectNectar(plants, ship.x, ship.y, SHIP.radius * SHIP.nectarReach);
         }
         upload(phase === 'playing');
         gpu.step(n);
@@ -586,6 +610,42 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
       }
     }
 
+    // Nectar: golden drops on pollinated plants, collected by touching them.
+    {
+      const pulse = 0.8 + 0.2 * Math.sin(performance.now() / 180);
+      for (const p of plants) {
+        for (let s2 = 0; s2 < p.ids.length; s2++) {
+          if (!p.nectar[s2] || p.freed[s2]) continue;
+          const [x, y] = toScreen(p.xs[s2], p.ys[s2]);
+          const rr = Math.max(6, base * world.r * 0.4) * pulse;
+          const grad = g.createRadialGradient(x, y, 0, x, y, rr);
+          grad.addColorStop(0, 'rgba(255,236,150,1)');
+          grad.addColorStop(0.35, 'rgba(255,196,60,0.85)');
+          grad.addColorStop(1, 'rgba(255,170,30,0)');
+          g.fillStyle = grad;
+          g.beginPath(); g.arc(x, y, rr * 1.6, 0, Math.PI * 2); g.fill();
+          // The berry itself: a solid gold drop with a highlight, so it never reads as an ordinary food dot.
+          const br = Math.max(3.5, rr * 0.45);
+          g.fillStyle = 'rgb(255,190,40)';
+          g.strokeStyle = 'rgba(120,60,0,0.9)';
+          g.lineWidth = 1.2;
+          g.beginPath(); g.arc(x, y, br, 0, Math.PI * 2); g.fill(); g.stroke();
+          g.fillStyle = 'rgba(255,255,255,0.85)';
+          g.beginPath(); g.arc(x - br * 0.35, y - br * 0.35, br * 0.3, 0, Math.PI * 2); g.fill();
+        }
+      }
+      // Blast rings.
+      const now = performance.now();
+      booms = booms.filter((b) => now - b.t < 400);
+      for (const b of booms) {
+        const k = (now - b.t) / 400;
+        const [x, y] = toScreen(b.x, b.y);
+        g.strokeStyle = `rgba(255,214,90,${0.8 * (1 - k)})`;
+        g.lineWidth = 2;
+        g.beginPath(); g.arc(x, y, b.r * base * (0.4 + 0.6 * k), 0, Math.PI * 2); g.stroke();
+      }
+    }
+
     // Bullets, at their wrapped offset from the ship.
     for (const b of bullets) {
       let dx = b.x - ship.x, dy = b.y - ship.y;
@@ -612,14 +672,15 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     g.fillText('Cell', pad, pad + 6);
     g.fillStyle = 'rgba(255,255,255,0.12)';
     g.fillRect(pad + 40, pad, hullW, 12);
-    const hp = Math.max(0, ship.hull) / SHIP.maxHull;
+    const st = shipStats(ship);
+    const hp = Math.max(0, ship.hull) / st.maxHull;
     g.fillStyle = hp > 0.5 ? '#4ade80' : hp > 0.25 ? '#facc15' : '#f87171';
     g.fillRect(pad + 40, pad, hullW * hp, 12);
     g.fillStyle = '#cfd6e4';
     if (ship.armour > 0) {
       // The shield as a blue band over the health bar.
       g.fillStyle = 'rgba(96,165,250,0.95)';
-      g.fillRect(pad + 40, pad - 3, hullW * (ship.armour / SHIP.maxArmour), 4);
+      g.fillRect(pad + 40, pad - 3, hullW * (ship.armour / st.maxArmour), 4);
     }
     g.fillStyle = '#cfd6e4';
     g.fillText(`${Math.ceil(Math.max(0, ship.hull))}${ship.armour >= 1 ? ` +${Math.floor(ship.armour)}` : ''}`, pad + 48 + hullW, pad + 6);
@@ -636,12 +697,48 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     g.fillText(`${mmss(playTicks / TICKS_PER_SECOND)} · best ${loadBestCached()}`, pad, pad + 56);
 
     drawSeason(g, W, pad);
+    drawUpgrades(g, H, pad);
+  };
+
+  /** Bottom-left: nectar and the upgrades it buys (keys 1–4). */
+  const drawUpgrades = (g: CanvasRenderingContext2D, H: number, pad: number) => {
+    const rowH = 20, w = 340, h = 30 + UPGRADES.length * rowH;
+    const x0 = pad - 8, y0 = H - pad - h + 8;
+    g.fillStyle = 'rgba(10,13,20,0.6)';
+    roundRect(g, x0, y0, w, h, 8); g.fill();
+    g.font = '600 13px Inter, system-ui, sans-serif';
+    g.fillStyle = 'rgb(255,200,70)';
+    g.beginPath(); g.arc(pad + 5, y0 + 15, 5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#e8ecf4';
+    g.fillText(`${ship.nectar} nectar`, pad + 16, y0 + 15);
+    g.fillStyle = '#8d93a3';
+    g.font = '12px Inter, system-ui, sans-serif';
+    g.fillText('pollinate plants, then touch the gold', pad + 90, y0 + 15);
+    const now = performance.now();
+    UPGRADES.forEach((u, i) => {
+      const y = y0 + 30 + i * rowH + rowH / 2 - 4;
+      const lvl = ship.up[i];
+      const cost = lvl < MAX_LEVEL ? UPGRADE_COST[lvl] : 0;
+      const can = lvl < MAX_LEVEL && ship.nectar >= cost;
+      const flash = bought.i === i && now - bought.t < 600;
+      g.font = '600 12px Inter, system-ui, sans-serif';
+      g.fillStyle = flash ? '#fde68a' : can ? '#e8ecf4' : '#8d93a3';
+      g.fillText(`${i + 1}  ${u.name}`, pad, y);
+      for (let k = 0; k < MAX_LEVEL; k++) {
+        g.fillStyle = k < lvl ? 'rgb(255,200,70)' : 'rgba(255,255,255,0.18)';
+        g.beginPath(); g.arc(pad + 122 + k * 11, y, 3.5, 0, Math.PI * 2); g.fill();
+      }
+      g.font = '12px Inter, system-ui, sans-serif';
+      g.fillStyle = can ? 'rgb(255,200,70)' : '#8d93a3';
+      g.fillText(lvl < MAX_LEVEL ? `${cost} nectar` : 'max', pad + 162, y);
+    });
   };
 
   const drawCell = (g: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
     const now = performance.now() / 1000;
     const speed = Math.hypot(ship.vx, ship.vy);
-    const hp = Math.max(0, ship.hull) / SHIP.maxHull;
+    const st = shipStats(ship);
+    const hp = Math.max(0, ship.hull) / st.maxHull;
     g.save();
     g.translate(cx, cy);
     if (phase === 'playing' && ship.shield > 0) {
@@ -651,7 +748,7 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
     }
     if (ship.armour > 0) {
       // Shield: a soft blue halo whose strength follows the shield points.
-      const a = ship.armour / SHIP.maxArmour;
+      const a = ship.armour / st.maxArmour;
       g.strokeStyle = `rgba(96,165,250,${0.25 + 0.5 * a})`;
       g.lineWidth = Math.max(1.5, s * (0.08 + 0.12 * a));
       g.beginPath(); g.arc(0, 0, s * 1.45, 0, Math.PI * 2); g.stroke();
@@ -749,9 +846,10 @@ export function mountGame(root: HTMLElement, q: URLSearchParams): () => void {
 
   // ---------------------------------------------------------------- start
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmGo = (i: number) => { const p = plants[i % plants.length]; const b = plantBounds(p); ship.x = (b.x + b.r + 0.01) % 1; ship.y = b.y; ship.vx = ship.vy = 0; };
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmTop = (v: number) => { topSpeed = v; };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBloom = () => { for (const p of plants) { for (let s = 0; s < Math.min(p.ids.length, 12); s++) p.bloom[s] = !p.freed[s]; uploadPlant(p, true); } };
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarmBreak = (i: number, k: number) => { const p = plants[i % plants.length]; for (let e = Math.min(k, p.edges.length) - 1; e >= 0; e--) hitEdge(p, e, 1e9, tick); };
-  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__swarm = () => ({ capped, nectar: ship.nectar, up: ship.up, kills: ship.kills, delivered: last?.delivered, broken, released, pickups, stolen, pollinations, seeds, blooms: plants.reduce((a, p) => a + p.bloom.filter(Boolean).length, 0), plants: plants.length, pendingSpawns: spawnQueue.length + spawnSlots.filter(Boolean).length, impacts, edges: plants.reduce((a, p) => a + p.edges.length, 0), ship, tick, playTicks, phase, bullets: bullets.length, danger: danger(world, tick) });
   showOverlay();
   void getDevice().then((device) => {
     if (disposed) return;
