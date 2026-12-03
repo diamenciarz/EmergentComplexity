@@ -58,9 +58,29 @@ let open: (() => void) | null = null;
 
 let button!: HTMLButtonElement; // created by installExpand (needs a DOM)
 
-function place(el: Element): void {
+/**
+ * The part of an element that can be seen: its box clipped by every scrolling
+ * ancestor and the window. A picture wider than its scroll box (a big graph)
+ * gets the button in the corner of what is on screen, not off to the side.
+ */
+export function visibleRect(el: Element): { left: number; top: number; right: number; bottom: number } {
   const r = el.getBoundingClientRect();
-  button.style.left = `${Math.round(r.right - 34)}px`;
+  let { left, top, right, bottom } = r;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (!/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY)) continue;
+    const pr = p.getBoundingClientRect();
+    left = Math.max(left, pr.left); top = Math.max(top, pr.top);
+    right = Math.min(right, pr.left + p.clientWidth); bottom = Math.min(bottom, pr.top + p.clientHeight);
+  }
+  right = Math.min(right, document.documentElement.clientWidth);
+  top = Math.max(top, 0);
+  return { left, top, right: Math.max(left, right), bottom: Math.max(top, bottom) };
+}
+
+function place(el: Element): void {
+  const r = visibleRect(el);
+  button.style.left = `${Math.round(Math.max(r.left + 4, r.right - 34))}px`;
   button.style.top = `${Math.round(r.top + 6)}px`;
 }
 

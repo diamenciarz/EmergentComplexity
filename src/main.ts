@@ -1,6 +1,6 @@
 import './style.css';
 import { category } from './categories/registry';
-import { home, navTree, subjectPage } from './home';
+import { conceptPage, home, navTree, subjectPage } from './home';
 import { mountLearn } from './learn/view';
 import { mountBookmarks } from './bookmarks/view';
 import { loadBookmarks, onBookmarksChange } from './bookmarks/store';
@@ -71,8 +71,9 @@ function render(): void {
   renderNav();
   const route = currentRoute();
   const [first] = route.path;
-  if (!first) { home(main, route.query.get('q') ?? ''); return; }
-  if (first === 'subject') { subjectPage(main, route.path[1] ?? ''); return; }
+  if (!first) { home(main, route.query); return; }
+  if (first === 'subject') { subjectPage(main, route.path[1] ?? '', route.query.get('all') === '1'); return; }
+  if (first === 'concept') { conceptPage(main, route.query.get('c') ?? '', route.query.get('from')); return; }
   if (first === 'bookmarks') { cleanup = mountBookmarks(main); return; }
   if (first === 'changelog') { cleanup = mountChangelog(main); return; }
   if (first === 'gpu') { cleanup = mountGpuPage(main); return; }

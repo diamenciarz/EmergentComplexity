@@ -8,7 +8,7 @@ describe('curriculum', () => {
   const ids = new Set(CURRICULUM.map((t) => t.id));
   it('has unique ids that do not clash with routes, categories or lessons', () => {
     expect(ids.size).toBe(CURRICULUM.length);
-    const taken = new Set([...CATEGORIES.map((c) => c.id), ...allGroups().map((g) => g.id), 'plan', 'learn', 'subject', 'bookmarks', 'changelog', 'gpu']);
+    const taken = new Set([...CATEGORIES.map((c) => c.id), ...allGroups().map((g) => g.id), 'plan', 'learn', 'subject', 'concept', 'bookmarks', 'changelog', 'gpu']);
     for (const t of CURRICULUM) expect(taken.has(t.id), t.id).toBe(false);
   });
   it('only depends on topics that exist, never on itself', () => {

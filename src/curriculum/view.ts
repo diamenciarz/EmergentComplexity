@@ -5,6 +5,8 @@ import { category, topicTrail } from '../categories/registry';
 import { topic } from '../learn/topics';
 import { AREAS, CURRICULUM, Status } from './data';
 import { layoutArea } from './layout';
+import { topicsWithConcept } from './concepts';
+import { expand } from '../ui/expand';
 import { area, areaTopics, curriculumTopic, dependents, onProgressChange, resetProgress, setStatus, stateOf, State, statusOf, tally, Tally } from './progress';
 
 /*
@@ -125,13 +127,37 @@ function detail(id: string | null, areaId: string): HTMLElement {
     h('div', { class: 'row' }, h('span', { class: `state-badge ${st}` }, STATE_LABEL[st]), h('span', { class: 'tag' }, `Year ${t.year} · ${Number(t.year) > 3 ? 'MSc' : 'BSc'}`), h('span', { class: 'tag' }, `${t.sim} simulation fit`)),
     statusButtons(id),
     h('h3', {}, 'Concepts'),
-    h('div', { class: 'chips' }, t.concepts.map((c) => h('span', { class: 'chip concept' }, c))),
+    conceptChips(id, link),
     covers.length ? h('div', { class: 'row' }, ...covers) : null,
     h('h3', {}, `Needs (${t.deps.length})`),
     t.deps.length ? h('div', { class: 'dep-list' }, t.deps.map(link)) : h('p', { class: 'muted' }, 'Nothing: a starting point.'),
     h('h3', {}, `Unlocks (${dependents(id).length})`),
     dependents(id).length ? h('div', { class: 'dep-list' }, dependents(id).map((d) => link(d.id))) : h('p', { class: 'muted' }, 'Nothing yet: a leaf.'),
     t.covers?.length ? null : h('div', { class: 'ask' }, h('small', { class: 'muted' }, 'To get this as a lesson, ask:'), h('div', { class: 'row' }, h('code', {}, ask), copyBtn)));
+}
+
+/** Concept chips; clicking one lists the other topics that share it. */
+function conceptChips(id: string, link: (x: string) => HTMLElement): HTMLElement {
+  const t = curriculumTopic(id)!;
+  const related = h('div', { class: 'concept-related', hidden: true });
+  let open: string | null = null;
+  const chips = t.concepts.map((c) => {
+    const matches = topicsWithConcept(c, id);
+    const chip = h('button', { class: `chip concept ${matches.length ? '' : 'alone'}`, title: matches.length ? `${matches.length} other topic${matches.length === 1 ? '' : 's'} relate to this` : 'No other topic mentions this yet',
+      onclick: () => {
+        open = open === c ? null : c;
+        chips.forEach((x) => x.classList.toggle('on', x === chip && open !== null));
+        related.hidden = !open;
+        if (!open) return;
+        related.replaceChildren(
+          h('div', { class: 'row concept-head' }, h('strong', {}, c), h('a', { class: 'btn small ghost', href: href('concept', { c, from: id }) }, 'Open as a page')),
+          matches.length
+            ? h('div', { class: 'dep-list' }, matches.map((m) => link(m.topic.id)))
+            : h('p', { class: 'muted' }, 'No other topic mentions this concept yet.'));
+      } }, c, matches.length ? h('span', { class: 'chip-n' }, String(matches.length)) : null);
+    return chip;
+  });
+  return h('div', {}, h('div', { class: 'chips' }, chips), related);
 }
 
 function wrap(name: string, max: number): string[] {
@@ -205,6 +231,7 @@ function areaPage(root: HTMLElement, areaId: string, route: Route): () => void {
   let fit = false;
   const fitBtn = h('button', { class: 'btn small', title: 'Shrink the whole graph to fit, or show it at full size', onclick: () => { fit = !fit; render(); } });
   const side = h('aside', { class: 'panel plan-side' });
+  const expandBtn = h('button', { class: 'btn small', title: 'Open the graph in a full-window viewer', onclick: () => { const g = stage.querySelector('svg'); if (g) expand(g); } }, '⛶ Expand');
   const render = () => {
     tabs.replaceChildren(h('a', { class: 'chip', href: href('plan') }, '← All areas'), ...AREAS.map((a) => {
       const tl = tally(areaTopics(a.id).map((t) => t.id));
@@ -224,7 +251,7 @@ function areaPage(root: HTMLElement, areaId: string, route: Route): () => void {
     side.replaceChildren(detail(selected, areaId));
   };
   root.append(h('div', { class: 'plan plan-area' },
-    h('header', { class: 'plan-head' }, h('nav', { class: 'crumbs' }, h('a', { href: '#/' }, 'Index'), ' › ', h('a', { href: href('plan') }, 'Learning map')), h('div', { class: 'row plan-title' }, h('h1', {}, area(areaId)?.name ?? 'Not found'), fitBtn), tabs),
+    h('header', { class: 'plan-head' }, h('nav', { class: 'crumbs' }, h('a', { href: '#/' }, 'Index'), ' › ', h('a', { href: href('plan') }, 'Learning map')), h('div', { class: 'row plan-title' }, h('h1', {}, area(areaId)?.name ?? 'Not found'), h('div', { class: 'row' }, fitBtn, expandBtn)), tabs),
     h('div', { class: 'plan-body' }, stage, side)));
   render();
   if (selected) requestAnimationFrame(() => stage.querySelector('.node.selected')?.scrollIntoView({ block: 'center', inline: 'center' }));
