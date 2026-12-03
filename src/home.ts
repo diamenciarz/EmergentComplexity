@@ -1,4 +1,7 @@
-import { allGroups, Category, CategoryGroup, category, groupLessons, groupTrail, isGroup, leaves, lessonTrail, TREE } from './categories/registry';
+import { allGroups, Category, CategoryGroup, category, groupLessons, groupTopics, groupTrail, isGroup, leaves, lessonTrail, topicTrail, TREE } from './categories/registry';
+import { CURRICULUM } from './curriculum/data';
+import { curriculumTopic, setStatus, stateOf, statusOf, tally } from './curriculum/progress';
+import { STATE_LABEL, tallyBar, tallyText } from './curriculum/view';
 import { topic, TOPICS, Topic } from './learn/topics';
 import { href } from './router';
 import { h } from './ui/dom';
@@ -19,8 +22,61 @@ function plannedSims(g: CategoryGroup): Category[] {
 
 function counts(g: CategoryGroup): string {
   const l = groupLessons(g).length, s = readySims(g).length, p = plannedSims(g).length;
-  const parts = [l ? `${l} lesson${l === 1 ? '' : 's'}` : '', s ? `${s} simulation${s === 1 ? '' : 's'}` : '', !l && !s && p ? `${p} planned` : ''];
+  const topics = groupTopics(g);
+  const t = tally(topics);
+  const parts = [l ? `${l} lesson${l === 1 ? '' : 's'}` : '', s ? `${s} simulation${s === 1 ? '' : 's'}` : '', !l && !s && p ? `${p} planned` : '',
+    topics.length ? `${topics.length} curriculum topic${topics.length === 1 ? '' : 's'}, ${tallyText(t)}` : ''];
   return parts.filter(Boolean).join(' · ');
+}
+
+/** A count line that keeps itself current when topics are marked known. */
+function countLine(g: CategoryGroup, empty = ''): HTMLElement {
+  return h('small', { class: 'muted', dataset: { countGroup: g.id, empty } }, counts(g) || empty);
+}
+
+function refreshCounts(): void {
+  document.querySelectorAll<HTMLElement>('[data-count-group]').forEach((el) => {
+    const g = allGroups().find((x) => x.id === el.dataset.countGroup);
+    if (g) el.textContent = counts(g) || el.dataset.empty || '';
+  });
+  document.querySelectorAll<HTMLElement>('[data-bar-group]').forEach((el) => {
+    const g = allGroups().find((x) => x.id === el.dataset.barGroup);
+    if (g) el.replaceWith(topicBar(g));
+  });
+}
+
+/** The Learning map page for a group: its area's graph, or the overview if it spans several areas. */
+function planLink(g: CategoryGroup): string {
+  const areas = new Set(groupTopics(g).map((id) => curriculumTopic(id)!.area));
+  return areas.size === 1 ? `plan/${[...areas][0]}` : 'plan';
+}
+
+function topicBar(g: CategoryGroup): HTMLElement {
+  const bar = tallyBar(tally(groupTopics(g)));
+  bar.dataset.barGroup = g.id;
+  return bar;
+}
+
+/** One curriculum topic as a compact row: state, name (opens the Learning map), concepts, and a Known toggle. */
+export function topicRow(id: string, trail?: CategoryGroup[] | null): HTMLElement {
+  const t = curriculumTopic(id)!;
+  const row = h('div', { class: 'topic-row' });
+  const draw = () => {
+    const st = stateOf(id);
+    const known = statusOf(id) === 'known';
+    row.className = `topic-row ${st}`;
+    row.replaceChildren(...[
+      h('span', { class: `dot ${st}`, title: STATE_LABEL[st] }),
+      h('div', { class: 'topic-main' },
+        trail ? h('div', { class: 'crumbs' }, trail.map((g) => g.name).join(' › ')) : null,
+        h('a', { href: href(`plan/${t.area}`, { n: id }) }, t.name),
+        h('small', { class: 'muted topic-concepts' }, t.concepts.join(' · '))),
+      t.covers?.length ? h('span', { class: 'kind lesson' }, 'Lesson') : null,
+      h('button', { class: `btn small known-toggle ${known ? 'on' : ''}`, title: known ? 'Marked as known' : 'Mark as known',
+        onclick: () => { setStatus(id, known ? 'todo' : 'known'); draw(); refreshCounts(); } }, known ? '✓ Known' : 'Known?')].filter((x): x is HTMLElement => !!x));
+  };
+  draw();
+  return row;
 }
 
 function crumbs(trail: CategoryGroup[], linkLast = true): HTMLElement {
@@ -63,7 +119,8 @@ function subjectTile(g: CategoryGroup): HTMLElement {
       h('h2', {}, g.name),
       h('p', {}, g.blurb),
       subs.length ? h('div', { class: 'subject-subs' }, subs.map((s) => h('span', {}, s.name))) : null,
-      h('small', { class: 'muted' }, empty ? `Coming later · ${counts(g)}` : counts(g))));
+      groupTopics(g).length ? topicBar(g) : null,
+      empty ? h('small', { class: 'muted' }, `Coming later · ${counts(g)}`) : countLine(g)));
 }
 
 /** One group's own lessons and simulations, then its sub-groups. */
@@ -75,8 +132,10 @@ function groupSection(g: CategoryGroup, depth: number): HTMLElement {
   return h('section', { class: `home-group depth-${Math.min(depth, 2)}` },
     title,
     depth === 0 ? null : h('p', { class: 'muted group-blurb' }, g.blurb),
+    depth === 0 || !groupTopics(g).length ? null : h('div', { class: 'group-tally' }, topicBar(g), countLine(g)),
     lessons.length || ready.length ? h('div', { class: 'cards' }, lessons.map((t) => lessonCard(t)), ready.map((c) => simCard(c))) : null,
     planned.length ? h('div', { class: 'cards planned-cards' }, planned.map((c) => simCard(c))) : null,
+    g.topics?.length ? h('div', { class: 'topic-list' }, g.topics.map((id) => topicRow(id))) : null,
     ...g.children.filter(isGroup).map((sub) => groupSection(sub, depth + 1)));
 }
 
@@ -90,7 +149,9 @@ export function subjectPage(root: HTMLElement, id: string): void {
       crumbs(trail.slice(0, -1)),
       h('h1', {}, trail.length === 1 && g.icon ? h('span', { class: 'subject-icon inline' }, g.icon) : null, g.name),
       h('p', {}, g.blurb),
-      h('small', { class: 'muted' }, counts(g) || 'Nothing here yet'),
+      groupTopics(g).length ? topicBar(g) : null,
+      countLine(g, 'Nothing here yet'),
+      groupTopics(g).length ? h('a', { class: 'btn small', href: href(planLink(g)) }, '🗺 Dependency graph') : null,
       trail.length > 1 ? null : g.children.some(isGroup)
         ? h('div', { class: 'chips subject-jump' }, g.children.filter(isGroup).map((s) => h('a', { class: 'chip', href: href(`subject/${s.id}`) }, s.name)))
         : null),
@@ -128,6 +189,10 @@ export function search(query: string): HTMLElement[] {
   for (const t of TOPICS) {
     const s = matchScore(q, t.title, `${t.summary} ${t.section}`);
     if (s) hits.push({ score: s + 0.3, el: () => lessonCard(t, lessonTrail(t.id)) });
+  }
+  for (const t of CURRICULUM) {
+    const s = matchScore(q, t.name, t.concepts.join(' '));
+    if (s) hits.push({ score: s - 0.5, el: () => topicRow(t.id, topicTrail(t.id)) });
   }
   for (const c of [...allGroups()].flatMap((g) => g.children.filter((x): x is string => !isGroup(x)))) {
     const cat = category(c);

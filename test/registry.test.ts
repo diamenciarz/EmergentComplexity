@@ -9,7 +9,7 @@ describe('category tree', () => {
   });
   it('gives breadcrumbs', () => {
     expect(trail('eca')!.map((g) => g.name)).toEqual(['Complex systems', 'Cellular automata', 'One-dimensional']);
-    expect(lessonTrail('cluster-lod')!.map((g) => g.id)).toEqual(['cs', 'algorithms', 'alg-graphics']);
+    expect(lessonTrail('cluster-lod')!.map((g) => g.id)).toEqual(['cs', 'cs-graphics', 'alg-graphics']);
   });
   it('has unique group ids that do not clash with routes', () => {
     const ids = allGroups().map((g) => g.id);

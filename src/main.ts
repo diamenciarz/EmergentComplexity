@@ -7,6 +7,8 @@ import { loadBookmarks, onBookmarksChange } from './bookmarks/store';
 import { currentRoute, href } from './router';
 import { h } from './ui/dom';
 import { mountGpuPage } from './gpu/view';
+import { mountPlan } from './curriculum/view';
+import { onProgressChange } from './curriculum/progress';
 import { installExpand } from './ui/expand';
 import { BUILD_VERSION, mountChangelog, showWhatsNewIfUpdated } from './desktop/changelog';
 import { getDevice } from './gpu/device';
@@ -49,6 +51,7 @@ function renderNav(): void {
     h('a', { href: '#/', class: 'brand' }, h('span', { class: 'logo' }, 'S'), h('span', {}, 'Stutorials')),
     link('', '⌂ Index'),
     link('learn', '📖 All lessons'),
+    link('plan', '🗺 Learning map'),
     h('div', { class: 'nav-group' }, 'Subjects'),
     ...navTree(here, link),
     h('div', { class: 'nav-group' }, 'Library'),
@@ -73,6 +76,7 @@ function render(): void {
   if (first === 'bookmarks') { cleanup = mountBookmarks(main); return; }
   if (first === 'changelog') { cleanup = mountChangelog(main); return; }
   if (first === 'gpu') { cleanup = mountGpuPage(main); return; }
+  if (first === 'plan') { cleanup = mountPlan(main, route); return; }
   if (first === 'learn') { cleanup = mountLearn(main, route); return; }
   const cat = category(first);
   if (cat?.mount) { cleanup = cat.mount(main, route); return; }
@@ -85,6 +89,7 @@ app.append(nav, main);
 showWhatsNewIfUpdated();
 window.addEventListener('hashchange', render);
 onBookmarksChange(renderNav);
+onProgressChange(() => { if (currentRoute().path[0] === 'plan') renderNav(); });
 render();
 // Desktop app: look for an update shortly after start-up.
 if (isDesktop()) setTimeout(() => void checkForUpdates(false), 3000);
