@@ -1,8 +1,8 @@
-# Emergent Complexity
+# Stutorials
 
-A browser app for exploring **simple programs** and the complex behaviour they can produce, in the spirit of Stephen Wolfram's [*A New Kind of Science*](https://www.wolframscience.com/nks/) and the [Wolfram Physics Project](https://www.wolframphysics.org/).
+Explanations you can play with. **Stutorials** (formerly *Emergent Complexity*) is a desktop and browser app of short lessons with live, interactive simulations, in the spirit of Brilliant but without the quizzes: mathematics, physics, computer science, computer hardware, AI and machine learning, and the world of **simple programs** from Stephen Wolfram's [*A New Kind of Science*](https://www.wolframscience.com/nks/) and the [Wolfram Physics Project](https://www.wolframphysics.org/).
 
-The app is an index of program categories. For each one you can pick a rule and an initial condition, watch it evolve step by step, browse the whole rule space as a gallery of thumbnails, and bookmark anything worth coming back to.
+The index is a tree of subjects, topics and sub-topics (`TREE` in `src/categories/registry.ts`). Each node lists its lessons (Learn topics) and simulations, and the home page searches all of them. For simple programs you can pick a rule and an initial condition, watch it evolve step by step, browse the whole rule space as a gallery of thumbnails, and bookmark anything worth coming back to.
 
 ## What's in it
 

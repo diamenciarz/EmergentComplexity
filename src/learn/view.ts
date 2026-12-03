@@ -2,7 +2,9 @@ import { h } from '../ui/dom';
 import type { Route } from '../router';
 import { GLOSSARY } from './glossary';
 import { md } from './markup';
-import { Block, topic, TOPICS } from './topics';
+import { Block, topic, Topic, TOPICS } from './topics';
+import { CategoryGroup, isGroup, lessonOrder, lessonTrail, TREE } from '../categories/registry';
+import { lessonCard } from '../home';
 
 export function mountLearn(root: HTMLElement, route: Route): () => void {
   const sub = route.path[1];
@@ -13,18 +15,35 @@ export function mountLearn(root: HTMLElement, route: Route): () => void {
   return () => {};
 }
 
+/** Topics in reading order: the index tree first, then any not placed in it. */
+function ordered(): Topic[] {
+  const placed = lessonOrder().map((id) => topic(id)).filter((t): t is Topic => !!t);
+  return [...placed, ...TOPICS.filter((t) => !placed.includes(t))];
+}
+
 function learnIndex(root: HTMLElement): void {
-  const sections = [...new Set(TOPICS.map((t) => t.section))];
+  const placed = new Set(lessonOrder());
+  const rest = TOPICS.filter((t) => !placed.has(t.id));
+  const groupBlock = (trail: string[], ids: string[]) => h('div', { class: 'learn-group' },
+    trail.length ? h('h3', {}, trail.join(' › ')) : null,
+    h('div', { class: 'cards' }, ids.map((id) => topic(id)).filter((t): t is Topic => !!t).map((t) => lessonCard(t))));
+  const subject = (g: CategoryGroup) => {
+    const blocks: HTMLElement[] = [];
+    const walk = (x: CategoryGroup, trail: string[]) => {
+      if (x.lessons?.length) blocks.push(groupBlock(trail, x.lessons));
+      x.children.filter(isGroup).forEach((c) => walk(c, [...trail, c.name]));
+    };
+    walk(g, []);
+    return blocks.length ? h('section', { class: 'learn-section' }, h('h2', { class: 'group-title' }, h('a', { href: `#/subject/${g.id}` }, `${g.icon ?? ''} ${g.name}`.trim())), ...blocks) : null;
+  };
   root.append(h('div', { class: 'learn' },
     h('header', { class: 'hero' },
-      h('h1', {}, 'Learn'),
-      h('p', {}, 'Short explanations with live examples you can poke at. Every page ends with experiments that open straight into the explorers.')),
-    ...sections.map((s) => h('section', { class: 'learn-section' },
-      h('h3', {}, s),
-      h('div', { class: 'cards' }, TOPICS.filter((t) => t.section === s).map((t) =>
-        h('a', { class: 'card topic-card', href: `#/learn/${t.id}` }, h('h2', {}, t.title), h('p', {}, t.summary)))))),
+      h('h1', {}, 'All lessons'),
+      h('p', {}, 'Short explanations with live examples you can poke at, grouped by subject. Every page ends with experiments that open straight into the simulations.')),
+    ...TREE.map(subject),
+    rest.length ? h('section', { class: 'learn-section' }, h('h2', { class: 'group-title' }, 'More'), h('div', { class: 'cards' }, rest.map((t) => lessonCard(t)))) : null,
     h('section', { class: 'learn-section' },
-      h('h3', {}, 'Reference'),
+      h('h2', { class: 'group-title' }, 'Reference'),
       h('div', { class: 'cards' }, h('a', { class: 'card topic-card', href: '#/learn/glossary' }, h('h2', {}, 'Glossary'), h('p', {}, `${GLOSSARY.length} terms, from arity to universality, each linked to where it is explained and where to see it.`))))));
 }
 
@@ -46,11 +65,14 @@ function renderBlock(b: Block): Node {
 function topicPage(root: HTMLElement, id: string): void {
   const t = topic(id);
   if (!t) { root.append(h('div', { class: 'learn' }, h('h1', {}, 'Not found'), h('a', { href: '#/learn' }, 'Back to Learn'))); return; }
-  const i = TOPICS.indexOf(t);
-  const prev = TOPICS[i - 1], next = TOPICS[i + 1];
+  const order = ordered();
+  const i = order.indexOf(t);
+  const prev = order[i - 1], next = order[i + 1];
+  const trail = lessonTrail(t.id);
   const terms = GLOSSARY.filter((g) => g.topic === t.id);
   root.append(h('article', { class: 'learn topic' },
-    h('nav', { class: 'crumbs' }, h('a', { href: '#/learn' }, 'Learn'), ' › ', t.section),
+    h('nav', { class: 'crumbs' }, h('a', { href: '#/learn' }, 'Lessons'),
+      ...(trail ?? []).flatMap((g) => [' › ', h('a', { href: `#/subject/${g.id}` }, g.name)]), trail ? '' : ` › ${t.section}`),
     h('h1', {}, t.title),
     h('p', { class: 'lede' }, t.summary),
     ...t.blocks.map(renderBlock),

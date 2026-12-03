@@ -1,6 +1,6 @@
 # Changelog
 
-Every version of Emergent Complexity, newest first. The app shows this file under **What's new**, and each GitHub release takes its notes from the matching section.
+Every version of Stutorials (called Emergent Complexity before 0.27.0), newest first. The app shows this file under **What's new**, and each GitHub release takes its notes from the matching section.
 
 When a pull request bumps the version, add a section at the top:
 
@@ -10,6 +10,15 @@ When a pull request bumps the version, add a section at the top:
 ```
 
 The version must match `package.json`, or the tests fail.
+
+## 0.27.0 · 2026-12-03 · Stutorials
+- The app is now called Stutorials: explanations you can play with, across many subjects, not only simple programs.
+- New index: seven subjects (Complex systems, AI and machine learning, Mathematics, Physics, Computer science, Computer hardware, Games), each with topics and sub-topics a few levels deep. Every subject and topic has its own page with its lessons and simulations side by side.
+- Search box on the index finds lessons, simulations and topics as you type.
+- The side menu is a collapsible tree that opens along wherever you are.
+- All lessons are grouped by subject, and Next/Previous on a lesson follows that order.
+- Planned lessons (gradient descent, attention, Fourier transform, logic gates and more) are shown as “coming later” so you can see where each subject is heading.
+- Updating from Emergent Complexity replaces the old install and keeps your bookmarks and settings; Start menu and desktop shortcuts move to the new name.
 
 ## 0.26.0 · 2026-12-03 · Mold walls
 - Swarm Pilot has mold: moss-green strands grown by a convolution automaton (the Slime mould rule) that creep across the map in calm weather and stop in storms. They are walls that don't burn; red dots wear them down and shots break them.
