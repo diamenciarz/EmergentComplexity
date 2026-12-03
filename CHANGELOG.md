@@ -11,6 +11,12 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.30.0 · 2026-12-03 · Networking and coding theory lessons
+- New lesson: Layers, the OSI and TCP/IP models. Follow a web request down your laptop's stack, through a router and up the server's, watching headers get added and stripped; click through the OSI and TCP/IP layers to see what each does and which acronyms live there; and see how much of the wire is headers.
+- New lesson: Noisy channels and capacity. Send a picture through a noisy channel, see why repeating yourself is a poor fix, how long blocks make noise predictable, and play with Shannon–Hartley to see why bandwidth matters more than power.
+- New lesson: Error-correcting codes. Flip bits past a parity check, walk the 3-bit cube, and click errors into a Hamming(7,4) code to watch three circles find and fix them.
+- All three are linked from their Learning map topics, and 25 new glossary terms explain the acronyms.
+
 ## 0.29.0 · 2026-12-03 · Easier index and filters
 - The Subjects menu now lists every lesson (📖), simulation (▶) and curriculum topic, with topics folded under each sub-topic.
 - Subject pages go one level at a time: Computer science shows its areas as tiles, and you drill into one. "Show everything on one page" brings back the full list.

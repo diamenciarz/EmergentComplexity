@@ -356,7 +356,7 @@ export const TREE: CategoryGroup[] = [
       { id: 'math-number', name: 'Number theory and algebra', blurb: 'Modular arithmetic, primes, groups and finite fields: the maths of cryptography and error-correcting codes.', children: [] },
       { id: 'math-linear', name: 'Linear algebra', blurb: 'Vectors, matrices and what they do to space.', children: ['linear-maps', 'eigenvectors'] },
       { id: 'math-calculus', name: 'Calculus', blurb: 'Change, slopes and areas.', children: [] },
-      { id: 'math-probability', name: 'Probability and information', blurb: 'Reasoning with uncertainty, measuring surprise, and sending messages through noise.', children: ['bayes'] },
+      { id: 'math-probability', name: 'Probability and information', blurb: 'Reasoning with uncertainty, measuring surprise, and sending messages through noise.', lessons: ['channel-capacity', 'ecc-codes'], children: ['bayes'] },
       { id: 'math-numerical', name: 'Numerical and iterative methods', blurb: 'Floating point, and the iterative methods that approximate what exact methods cannot afford: eigenvalues of huge matrices, sparse linear systems, roots and optima.', children: [] },
       { id: 'math-signals', name: 'Signals', blurb: 'Breaking any shape into waves.', children: ['fourier'] },
       { id: 'math-dynamics', name: 'Dynamics and chaos', blurb: 'Simple equations with unpredictable futures.', children: ['chaos'] },
@@ -433,7 +433,7 @@ export const TREE: CategoryGroup[] = [
         name: 'Computer networks',
         blurb: 'The layers of the internet, and every acronym in between.',
         children: [
-          { id: 'net-basics', name: 'Foundations', blurb: 'Layers, signals and how to measure a network.', children: [] },
+          { id: 'net-basics', name: 'Foundations', blurb: 'Layers, signals and how to measure a network.', lessons: ['net-layers'], children: [] },
           { id: 'net-link', name: 'Link layer', blurb: 'Getting a frame to the next machine: Ethernet and Wi-Fi.', children: [] },
           { id: 'net-internet', name: 'Network layer', blurb: 'IP addresses and routing across the internet.', children: [] },
           { id: 'net-transport', name: 'Transport layer', blurb: 'UDP and TCP: ports, reliability and congestion.', children: [] },

@@ -19,6 +19,12 @@ export interface PlotOptions {
   colour?: string;
   /** Plot isolated points instead of a line (for functions only defined on integers). */
   integers?: boolean;
+  /** Extra curves drawn over the main one (dashed ones read as references). */
+  lines?: { fn: (x: number) => number; colour: string; dash?: boolean }[];
+  /** Labelled dots, e.g. individual codes on a rate–error plot. */
+  points?: { x: number; y: number; colour?: string; label?: string; r?: number }[];
+  /** Skip the main curve (when everything is in `lines` or `points`). */
+  noMain?: boolean;
 }
 
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, text?: string): SVGElementTagNameMap[K] {
@@ -63,23 +69,36 @@ export function plot(fn: (x: number) => number, o: PlotOptions): SVGSVGElement {
     svg.append(el('text', { x: sx(m.x) + 3, y: T + 10, class: 'axis' }, m.label));
   }
   const clampY = (y: number) => Math.max(o.y0 - (o.y1 - o.y0) * 0.05, Math.min(o.y1 + (o.y1 - o.y0) * 0.05, y));
-  if (o.integers) {
-    for (let x = Math.ceil(o.x0); x <= o.x1; x++) {
-      const y = fn(x);
-      if (Number.isFinite(y)) svg.append(el('circle', { cx: sx(x), cy: sy(clampY(y)), r: 2.6, fill: o.colour ?? 'var(--accent)' }));
-    }
-  } else {
+  const curve = (f: (x: number) => number, colour: string, dash = false) => {
     let d = '';
     let pen = false;
     const N = 240;
     for (let i = 0; i <= N; i++) {
       const x = o.x0 + ((o.x1 - o.x0) * i) / N;
-      const y = fn(x);
+      const y = f(x);
       if (!Number.isFinite(y)) { pen = false; continue; }
       d += `${pen ? 'L' : 'M'}${sx(x).toFixed(1)},${sy(clampY(y)).toFixed(1)}`;
       pen = true;
     }
-    svg.append(el('path', { d, fill: 'none', stroke: o.colour ?? 'var(--accent)', 'stroke-width': 2 }));
+    svg.append(el('path', { d, fill: 'none', stroke: colour, 'stroke-width': 2, ...(dash ? { 'stroke-dasharray': '5 4' } : {}) }));
+  };
+  if (o.noMain) { /* only extra lines and points */ }
+  else if (o.integers) {
+    for (let x = Math.ceil(o.x0); x <= o.x1; x++) {
+      const y = fn(x);
+      if (Number.isFinite(y)) svg.append(el('circle', { cx: sx(x), cy: sy(clampY(y)), r: 2.6, fill: o.colour ?? 'var(--accent)' }));
+    }
+  } else curve(fn, o.colour ?? 'var(--accent)');
+  for (const l of o.lines ?? []) curve(l.fn, l.colour, l.dash);
+  for (const p of o.points ?? []) {
+    if (p.x < o.x0 || p.x > o.x1 || !Number.isFinite(p.y)) continue;
+    const c = el('circle', { cx: sx(p.x), cy: sy(clampY(p.y)), r: p.r ?? 3, fill: p.colour ?? 'var(--accent)' });
+    if (p.label) {
+      c.append(el('title', {}, p.label));
+      const right = sx(p.x) + 5 + labelWidth(p.label) < W - R;
+      svg.append(el('text', { x: right ? sx(p.x) + 5 : sx(p.x) - 5, y: sy(clampY(p.y)) - 4, 'text-anchor': right ? 'start' : 'end', class: 'axis' }, p.label));
+    }
+    svg.append(c);
   }
   if (o.yLabel) svg.append(el('text', { x: L + 4, y: T + 10, class: 'axis' }, o.yLabel));
   return svg;
