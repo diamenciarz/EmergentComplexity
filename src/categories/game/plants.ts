@@ -72,8 +72,8 @@ export const PLANT = {
   thornPause: 0.5,
   /** Plants per map at most (GPU slots). */
   maxPlants: 9,
-  /** A tip blooms after this fraction of `hunger` of fresh contact, only while danger is below `calm`. */
-  bloomFeed: 0.5,
+  /** A tip blooms after this many fresh touches by dots of its plant's food colour, only while danger is below `calm`. */
+  bloomTouches: 1,
   calm: 0.4,
   maxBlooms: 3,
 };
@@ -363,8 +363,8 @@ export function feedPlants(plants: Plant[], touches: ArrayLike<number>, tick: nu
         p.anchored[s] = true;
         p.cutAt.delete(s);
       }
-      // Well-fed tips flower, but only in calm weather.
-      if (calm && !p.bloom[s] && blooms < p.gx.maxBlooms && deg[s] === 1 && total - p.lastTouch[s] >= PLANT.hunger * p.gx.hunger * PLANT.bloomFeed) { p.bloom[s] = true; blooms++; p.growthEvents++; }
+      // A tip flowers once a dot of its food colour touches it, but only in calm weather.
+      if (calm && !p.bloom[s] && blooms < p.gx.maxBlooms && deg[s] === 1 && total - p.lastTouch[s] >= PLANT.bloomTouches) { p.bloom[s] = true; blooms++; p.growthEvents++; }
       if (total - p.lastTouch[s] < PLANT.hunger * p.gx.hunger) continue;
       p.lastTouch[s] = total;
       if (grow(p, p.ids[s], tick, r)) grew++;

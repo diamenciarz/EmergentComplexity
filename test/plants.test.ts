@@ -99,9 +99,9 @@ describe('pollination', () => {
     expect(grow(p, p.ids[1], 10_000, r)).toBe(false);
   });
 
-  it('opens blooms on well-fed tips only in calm weather', () => {
+  it('opens a bloom on a tip after one touch, only in calm weather', () => {
     const fresh = () => makePlants(9, r)[0];
-    const touches = new Array(PLANT.cap * 9).fill(PLANT.hunger * PLANT.bloomFeed);
+    const touches = new Array(PLANT.cap * 9).fill(PLANT.bloomTouches);
     const stormy = fresh();
     feedPlants([stormy], touches, 0, r, false);
     expect(stormy.bloom.some(Boolean)).toBe(false);
