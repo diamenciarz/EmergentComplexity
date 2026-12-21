@@ -11,6 +11,9 @@ When a pull request bumps the version, add a section at the top:
 
 The version must match `package.json`, or the tests fail.
 
+## 0.30.1 · 2026-12-21 · Faster blooms
+- Swarm Pilot: a branch tip now blooms as soon as one dot of its plant's food colour touches it (in calm weather), instead of after a long feeding.
+
 ## 0.30.0 · 2026-12-03 · Networking and coding theory lessons
 - New lesson: Layers, the OSI and TCP/IP models. Follow a web request down your laptop's stack, through a router and up the server's, watching headers get added and stripped; click through the OSI and TCP/IP layers to see what each does and which acronyms live there; and see how much of the wire is headers.
 - New lesson: Noisy channels and capacity. Send a picture through a noisy channel, see why repeating yourself is a poor fix, how long blocks make noise predictable, and play with Shannon–Hartley to see why bandwidth matters more than power.
